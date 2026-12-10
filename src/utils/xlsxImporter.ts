@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import type {
   AkuisisiDailyRecord,
   CrmDailyRecord,
+  DataAnomaly,
   EvaluasiRecord,
   MarketplaceDailyRecord,
   MpDaySide,
@@ -258,9 +259,14 @@ export function parseWorkbookArrayBuffer(
     { name: 'Zymuno Mall', id: 'zymuno-mall', kanal: 'lazada', status: 'Mall' },
     { name: 'Distributor Resmi Zymuno', id: 'distributor-resmi', kanal: 'lazada', status: 'Non Mall' },
   ];
-  const storeDaily: StoreDailyRecord[] = [];
+  const storeDailyMap = new Map<string, StoreDailyRecord>();
+  const anomalies: DataAnomaly[] = [];
+
   for (const sc of storeCfg) {
     const aoa = sheetToAoA(wb, sc.name);
+    const seenAdMonths = new Set<number>();
+
+    // 4A. Left block: Ads Biaya & Ads Omzet (cols 0..28, rows < 420)
     for (let r = 0; r < aoa.length && r < 420; r++) {
       const row = aoa[r] || [];
       const c0 = row[0];
@@ -274,10 +280,27 @@ export function parseWorkbookArrayBuffer(
           break;
         }
       }
-      if (!mNum) continue;
+      if (!mNum || seenAdMonths.has(mNum)) continue;
+      seenAdMonths.add(mNum);
       const dim = daysInMonth(2026, mNum);
-      const hdr = aoa[r + 1] || [];
-      const hasVariants = hdr[33] === 'Biaya' && hdr[34] === 'Omzet';
+
+      // Check date serial mismatch against block month header
+      const firstC0 = aoa[r + 2]?.[0];
+      if (typeof firstC0 === 'number' && firstC0 > 40000 && firstC0 < 60000) {
+        const serialIso = excelSerialToIso(firstC0);
+        const serialMonth = Number(serialIso.slice(5, 7));
+        if (serialMonth !== mNum) {
+          anomalies.push({
+            id: `ad-serial-${sc.id}-${mNum}`,
+            scope: 'marketplace',
+            month: `2026-${String(mNum).padStart(2, '0')}`,
+            severity: 'warning',
+            source: sc.name,
+            message: `${sc.name}: Tanggal serial pada blok iklan "${c0}" tertulis ${serialIso}, dibaca sesuai label bulan 2026-${String(mNum).padStart(2, '0')}.`,
+          });
+        }
+      }
+
       for (let d = 1; d <= dim; d++) {
         const drow = aoa[r + 1 + d];
         if (!drow) continue;
@@ -295,13 +318,7 @@ export function parseWorkbookArrayBuffer(
           adsOmzet[k] = cleanNum(drow[17 + idx]);
         });
         const omzetIklanTotal = Object.values(adsOmzet).reduce((a, b) => a + b, 0);
-        const vblk = (off: number) => ({
-          biaya: cleanNum(drow[off]),
-          omzet: cleanNum(drow[off + 1]),
-          pesanan: cleanNum(drow[off + 2]),
-          cac: cleanNum(drow[off + 3]),
-        });
-        storeDaily.push({
+        storeDailyMap.set(`${sc.id}|${dt}`, {
           date: dt,
           month: dt.slice(0, 7),
           storeId: sc.id,
@@ -312,13 +329,86 @@ export function parseWorkbookArrayBuffer(
           adsOmzet,
           biayaIklanTotal: biayaTotal,
           omzetIklanTotal,
-          variants: hasVariants
-            ? { essential: vblk(33), forMen: vblk(37), forFemme: vblk(41), total: vblk(45) }
-            : null,
+          variants: null,
         });
       }
     }
+
+    // 4B. Right block: Product Variants (cols 32..52) parsed independently!
+    let prevVarM: number | null = null;
+    const seenVarMonths = new Set<number>();
+    for (let r = 0; r < aoa.length && r < 420; r++) {
+      const row = aoa[r] || [];
+      const c32 = row[32];
+      const c33 = row[33];
+      if (typeof c32 !== 'string' || c33 !== 'Zymuno Essential') continue;
+      const mNum = MONTH_MAP[c32.trim().toLowerCase()];
+      if (!mNum) continue;
+      if (prevVarM !== null && prevVarM - mNum > 1) {
+        for (let mm = mNum + 1; mm < prevVarM; mm++) {
+          anomalies.push({
+            id: `var-gap-${sc.id}-${mm}`,
+            scope: 'varian',
+            month: `2026-${String(mm).padStart(2, '0')}`,
+            severity: 'warning',
+            source: sc.name,
+            message: `${sc.name}: Urutan blok varian melompat dari bulan ${prevVarM} ke bulan ${mNum} — data varian bulan 2026-${String(mm).padStart(2, '0')} tidak tersedia di sheet toko ini.`,
+          });
+        }
+      }
+      prevVarM = mNum;
+      if (seenVarMonths.has(mNum)) continue;
+      seenVarMonths.add(mNum);
+
+      const hdr = aoa[r + 1] || [];
+      if (hdr[33] !== 'Biaya' || hdr[34] !== 'Omzet') continue;
+      const dim = daysInMonth(2026, mNum);
+      for (let d = 1; d <= dim; d++) {
+        const drow = aoa[r + 1 + d];
+        if (!drow) continue;
+        const dt = `2026-${String(mNum).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const vblk = (off: number) => ({
+          biaya: cleanNum(drow[off]),
+          omzet: cleanNum(drow[off + 1]),
+          pesanan: cleanNum(drow[off + 2]),
+          cac: cleanNum(drow[off + 3]),
+        });
+        const variantsObj = {
+          essential: vblk(33),
+          forMen: vblk(37),
+          forFemme: vblk(41),
+          total: vblk(45),
+        };
+        const mapKey = `${sc.id}|${dt}`;
+        const existing = storeDailyMap.get(mapKey);
+        if (existing) {
+          existing.variants = variantsObj;
+        } else {
+          const emptyAds: Record<string, number> = {};
+          AD_KEYS.forEach((k) => {
+            emptyAds[k] = 0;
+          });
+          storeDailyMap.set(mapKey, {
+            date: dt,
+            month: dt.slice(0, 7),
+            storeId: sc.id,
+            storeName: sc.name,
+            kanal: sc.kanal,
+            status: sc.status,
+            adsBiaya: emptyAds,
+            adsOmzet: {},
+            biayaIklanTotal: 0,
+            omzetIklanTotal: 0,
+            variants: variantsObj,
+          });
+        }
+      }
+    }
   }
+
+  const storeDaily: StoreDailyRecord[] = Array.from(storeDailyMap.values()).sort(
+    (a, b) => a.date.localeCompare(b.date) || a.storeId.localeCompare(b.storeId)
+  );
 
   // Parse Estimasi header (live today() date, day of month, elapsed days)
   let currentMonth = fallbackDataset.metadata.currentMonth;
@@ -407,6 +497,7 @@ export function parseWorkbookArrayBuffer(
     crmDaily: crmDaily.length ? crmDaily : fallbackDataset.crmDaily,
     storeDaily: storeDaily.length ? storeDaily : fallbackDataset.storeDaily,
     evaluasiInitial: sheetEvaluasi.length ? sheetEvaluasi : fallbackDataset.evaluasiInitial,
+    anomalies: anomalies.length ? anomalies : fallbackDataset.anomalies,
   };
 }
 

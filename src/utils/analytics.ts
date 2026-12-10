@@ -1,11 +1,13 @@
 import {
   ALL_MONTHS_2026,
   calcDelta,
+  formatMonthLabel,
   getDaysInMonth,
   getPrevMonth,
   safeDiv,
 } from './formatters';
 import type {
+  DataAnomaly,
   DataBasis,
   EvaluasiPeriodSnapshot,
   KanalKey,
@@ -1324,4 +1326,149 @@ export function getMoMOverview(
       closing: calcDelta(current.total.closing, previous.total.closing),
     },
   };
+}
+
+export function getDataAnomalies(
+  dataset: ZymunoDataset,
+  month: string,
+  scope: 'all' | 'marketplace' | 'varian' | 'akuisisi' | 'crm' = 'all'
+): DataAnomaly[] {
+  const results: DataAnomaly[] = [];
+  const seenIds = new Set<string>();
+  const prevMonth = getPrevMonth(month);
+
+  const pushUnique = (a: DataAnomaly) => {
+    if (seenIds.has(a.id)) return;
+    seenIds.add(a.id);
+    results.push(a);
+  };
+
+  // 1. Parser-level structural anomalies (for active month OR prev comparison month on variant gap)
+  for (const a of dataset.anomalies || []) {
+    const scopeMatch =
+      scope === 'all' ||
+      a.scope === scope ||
+      (scope === 'marketplace' && (a.scope === 'marketplace' || a.scope === 'varian')) ||
+      (scope === 'varian' && a.scope === 'varian');
+    if (!scopeMatch) continue;
+    if (a.month === month || (a.scope === 'varian' && a.month === prevMonth)) {
+      pushUnique(a);
+    }
+  }
+
+  // 2. Runtime Marketplace & Store checks
+  if (scope === 'all' || scope === 'marketplace' || scope === 'varian') {
+    const storeMonthTotals = new Map<
+      string,
+      { name: string; biayaIklan: number; varBiaya: number; varOmzet: number; varPesanan: number; negDays: number }
+    >();
+    for (const sd of dataset.storeDaily) {
+      if (sd.month !== month) continue;
+      const cur = storeMonthTotals.get(sd.storeId) || {
+        name: sd.storeName,
+        biayaIklan: 0,
+        varBiaya: 0,
+        varOmzet: 0,
+        varPesanan: 0,
+        negDays: 0,
+      };
+      cur.biayaIklan += sd.biayaIklanTotal;
+      if (sd.biayaIklanTotal < 0 || Object.values(sd.adsBiaya).some((v) => v < 0)) {
+        cur.negDays += 1;
+      }
+      if (sd.variants?.total) {
+        cur.varBiaya += sd.variants.total.biaya;
+        cur.varOmzet += sd.variants.total.omzet;
+        cur.varPesanan += sd.variants.total.pesanan;
+      }
+      storeMonthTotals.set(sd.storeId, cur);
+    }
+
+    for (const [sid, st] of storeMonthTotals.entries()) {
+      if (st.negDays > 0) {
+        pushUnique({
+          id: `neg-cost-${sid}-${month}`,
+          scope: 'marketplace',
+          month,
+          severity: 'info',
+          source: st.name,
+          message: `${st.name}: Ditemukan ${st.negDays} hari dengan nilai subsidi/biaya negatif pada ${formatMonthLabel(month)} (penyesuaian klaim/rebate iklan).`,
+        });
+      }
+      if (st.varOmzet > 0 && st.varBiaya > st.varOmzet) {
+        const cacPct = (safeDiv(st.varBiaya, st.varOmzet) * 100).toFixed(1);
+        pushUnique({
+          id: `cac-over-100-${sid}-${month}`,
+          scope: 'varian',
+          month,
+          severity: 'warning',
+          source: st.name,
+          message: `${st.name}: Total biaya varian melebihi omzet pada ${formatMonthLabel(month)} (CAC ${cacPct}%).`,
+        });
+      }
+    }
+
+    // Check days in RTB/RTM where Lazada or Shopee has cost > 0 but closing === 0
+    for (const r of dataset.marketplaceDaily) {
+      if (r.month !== month) continue;
+      const lzB = r.bersih?.lazada;
+      const lzK = r.kotor?.lazada;
+      if (lzK && lzK.biaya > 0 && lzK.closing === 0 && lzK.omzet === 0) {
+        pushUnique({
+          id: `mp-lz-zero-${r.date}`,
+          scope: 'marketplace',
+          month,
+          severity: 'info',
+          source: 'Real Time Marketplace',
+          message: `Lazada ${r.date}: Tercatat biaya Rp ${Math.round(lzK.biaya).toLocaleString('id-ID')} sementara closing & omzet tertulis 0 (kemungkinan data pesanan harian belum masuk saat snapshot).`,
+        });
+      } else if (lzB && lzB.biaya > 0 && lzB.omzet === 0 && lzB.closing === 0) {
+        pushUnique({
+          id: `mp-lzb-zero-${r.date}`,
+          scope: 'marketplace',
+          month,
+          severity: 'info',
+          source: 'Real Time Bersih',
+          message: `Lazada ${r.date}: Tercatat biaya bersih tanpa omzet.`,
+        });
+      }
+    }
+  }
+
+  // 3. Runtime Akuisisi checks
+  if (scope === 'all' || scope === 'akuisisi' || scope === 'varian') {
+    let highReturDays = 0;
+    let totalAkBiaya = 0;
+    let totalAkOmzetBersih = 0;
+    for (const a of dataset.akuisisiDaily) {
+      if (a.month !== month) continue;
+      totalAkBiaya += a.totalBiaya;
+      totalAkOmzetBersih += a.omsetBersih;
+      if (a.closing > 0 && safeDiv(a.paketRetur, a.closing) > 0.25) {
+        highReturDays += 1;
+      }
+    }
+    if (totalAkOmzetBersih > 0 && totalAkBiaya > totalAkOmzetBersih * 1.5) {
+      pushUnique({
+        id: `ak-cac-high-${month}`,
+        scope: 'akuisisi',
+        month,
+        severity: 'warning',
+        source: 'Akuisisi',
+        message: `Akuisisi ${formatMonthLabel(month)}: CAC front-end tercatat ${(safeDiv(totalAkBiaya, totalAkOmzetBersih) * 100).toFixed(1)}% (disarankan pantau bersama kontribusi repeat order CRM).`,
+      });
+    }
+    if (highReturDays > 0) {
+      pushUnique({
+        id: `ak-retur-high-${month}`,
+        scope: 'akuisisi',
+        month,
+        severity: 'warning',
+        source: 'Akuisisi',
+        message: `Akuisisi ${formatMonthLabel(month)}: Terdapat ${highReturDays} hari dengan tingkat retur di atas 25%.`,
+      });
+    }
+  }
+
+  return results;
 }

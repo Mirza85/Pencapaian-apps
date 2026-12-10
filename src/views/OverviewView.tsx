@@ -33,6 +33,7 @@ import {
   safeDiv,
 } from '../utils/formatters';
 import {
+  getDataAnomalies,
   getEntityEstimations,
   getMoMOverview,
   getOverviewDailySeries,
@@ -43,7 +44,9 @@ import {
   DeltaBadge,
   InfoBanner,
   KpiCard,
+  PeriksaDataBanners,
   SectionHeader,
+  UnitInfoStrip,
 } from '../components/CommonUI';
 
 interface OverviewViewProps {
@@ -79,6 +82,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     [dataset, month, basis]
   );
   const totalEst = estimations.find((e) => e.entity === 'Total Gabungan');
+  const anomalies = useMemo(
+    () => getDataAnomalies(dataset, month, 'all'),
+    [dataset, month]
+  );
 
   const multiMonthCards = useMemo(() => {
     const idx = ALL_MONTHS_2026.indexOf(month);
@@ -190,6 +197,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </InfoBanner>
       ) : null}
 
+      <PeriksaDataBanners items={anomalies} maxVisible={2} />
+
       {/* Top Row KPIs: Biaya, Omzet Bersih, Omzet Kotor, CAC */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
@@ -237,6 +246,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           accent="amber"
         />
       </div>
+
+      {/* Info Closing, Botol, Omzet per Closing & Rata-rata Harian */}
+      <UnitInfoStrip
+        closing={current.total.closing}
+        botol={current.total.botol}
+        omzetSelected={current.total.omzetSelected}
+        activeDays={current.activeDays}
+      />
 
       {/* Estimasi Card saat filter bulan berjalan */}
       {current.isCurrentPartialMonth && totalEst ? (

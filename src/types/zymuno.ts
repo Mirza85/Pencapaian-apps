@@ -173,6 +173,15 @@ export interface EvaluasiRecord {
   snapshot: EvaluasiSnapshotJSON | string | null;
 }
 
+export interface DataAnomaly {
+  id: string;
+  scope: 'overview' | 'marketplace' | 'varian' | 'akuisisi' | 'crm' | string;
+  month: string;
+  severity: 'warning' | 'info' | 'critical';
+  source: string;
+  message: string;
+}
+
 export interface ZymunoDataset {
   metadata: {
     generatedAt: string;
@@ -191,4 +200,5 @@ export interface ZymunoDataset {
   crmDaily: CrmDailyRecord[];
   storeDaily: StoreDailyRecord[];
   evaluasiInitial: EvaluasiRecord[];
+  anomalies?: DataAnomaly[];
 }

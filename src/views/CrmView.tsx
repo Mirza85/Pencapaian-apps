@@ -31,9 +31,15 @@ import {
   safeDiv,
   VARIANT_LABELS,
 } from '../utils/formatters';
-import { getCrmAnalytics } from '../utils/analytics';
+import { getCrmAnalytics, getDataAnomalies } from '../utils/analytics';
 import { exportRowsToCsv } from '../utils/xlsxImporter';
-import { ChartTooltipCard, KpiCard, SectionHeader } from '../components/CommonUI';
+import {
+  ChartTooltipCard,
+  KpiCard,
+  PeriksaDataBanners,
+  SectionHeader,
+  UnitInfoStrip,
+} from '../components/CommonUI';
 
 interface CrmViewProps {
   dataset: ZymunoDataset;
@@ -73,6 +79,11 @@ export const CrmView: React.FC<CrmViewProps> = ({ dataset, month }) => {
       ? `vs ${formatMonthLabel(previous.month, true)} (1–${current.activeDays})`
       : `vs ${formatMonthLabel(previous.month, true)}`
     : undefined;
+
+  const anomalies = useMemo(
+    () => getDataAnomalies(dataset, month, 'crm'),
+    [dataset, month]
+  );
 
   const handleExport = () => {
     exportRowsToCsv(
@@ -150,6 +161,8 @@ export const CrmView: React.FC<CrmViewProps> = ({ dataset, month }) => {
         ))}
       </div>
 
+      <PeriksaDataBanners items={anomalies} />
+
       {/* Top KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
@@ -199,6 +212,13 @@ export const CrmView: React.FC<CrmViewProps> = ({ dataset, month }) => {
           accent="indigo"
         />
       </div>
+
+      <UnitInfoStrip
+        closing={current.closing}
+        botol={current.botol}
+        omzetSelected={current.omzet}
+        activeDays={current.activeDays}
+      />
 
       {/* Blended Acq + CRM Card & Variant Split */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

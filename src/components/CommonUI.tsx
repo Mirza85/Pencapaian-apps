@@ -216,3 +216,99 @@ export const ChartTooltipCard: React.FC<{
     </div>
   );
 };
+
+export interface PeriksaItem {
+  id: string;
+  message: string;
+  severity?: 'warning' | 'info' | 'critical' | string;
+}
+
+export const PeriksaDataBanners: React.FC<{
+  items: PeriksaItem[];
+  maxVisible?: number;
+}> = ({ items, maxVisible = 3 }) => {
+  const [expanded, setExpanded] = React.useState(false);
+  if (!items || items.length === 0) return null;
+  const visible = expanded ? items : items.slice(0, maxVisible);
+
+  return (
+    <div className="space-y-2">
+      {visible.map((item) => (
+        <div
+          key={item.id}
+          className="flex items-start gap-3 rounded-xl border border-slate-200 border-l-4 border-l-amber-400 bg-white px-4 py-2.5 text-xs shadow-2xs"
+        >
+          <span className="shrink-0 font-bold text-slate-900">Periksa data</span>
+          <span className="text-slate-600 leading-relaxed">{item.message}</span>
+        </div>
+      ))}
+      {items.length > maxVisible ? (
+        <button
+          onClick={() => setExpanded((v) => !v)}
+          className="text-xs font-semibold text-amber-700 hover:underline"
+        >
+          {expanded
+            ? 'Sembunyikan catatan lainnya'
+            : `Lihat ${items.length - maxVisible} catatan kejanggalan data lainnya`}
+        </button>
+      ) : null}
+    </div>
+  );
+};
+
+export const UnitInfoStrip: React.FC<{
+  closing: number;
+  botol: number;
+  omzetSelected: number;
+  activeDays: number;
+  closingLabel?: string;
+}> = ({
+  closing,
+  botol,
+  omzetSelected,
+  activeDays,
+  closingLabel = 'Closing',
+}) => {
+  const omzetPerClosing = closing > 0 ? omzetSelected / closing : 0;
+  const avgOmzetPerDay = activeDays > 0 ? omzetSelected / activeDays : 0;
+  const botolPerClosing = closing > 0 ? botol / closing : 0;
+
+  return (
+    <div className="grid grid-cols-2 divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white shadow-xs sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+      <div className="px-5 py-3.5">
+        <p className="text-xs font-medium text-slate-500">{closingLabel}</p>
+        <p className="mt-1 text-xl font-bold tracking-tight text-slate-900 tabular-nums">
+          {Math.round(closing).toLocaleString('id-ID')}
+        </p>
+      </div>
+      <div className="px-5 py-3.5">
+        <p className="text-xs font-medium text-slate-500">Botol</p>
+        <div className="mt-1 flex items-baseline gap-2">
+          <p className="text-xl font-bold tracking-tight text-slate-900 tabular-nums">
+            {Math.round(botol).toLocaleString('id-ID')}
+          </p>
+          {botolPerClosing > 0 ? (
+            <span className="text-[11px] font-medium text-slate-400 tabular-nums">
+              ({botolPerClosing.toFixed(2)} btl/cls)
+            </span>
+          ) : null}
+        </div>
+      </div>
+      <div className="px-5 py-3.5">
+        <p className="text-xs font-medium text-slate-500">Omzet per closing</p>
+        <p className="mt-1 text-xl font-bold tracking-tight text-slate-900 tabular-nums">
+          {formatCompactIDR(omzetPerClosing)}
+        </p>
+      </div>
+      <div className="px-5 py-3.5">
+        <p className="text-xs font-medium text-slate-500">
+          Rata-rata omzet per hari
+        </p>
+        <p className="mt-1 text-xl font-bold tracking-tight text-slate-900 tabular-nums">
+          {formatCompactIDR(avgOmzetPerDay)}
+        </p>
+      </div>
+    </div>
+  );
+};
+

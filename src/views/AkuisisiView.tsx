@@ -33,9 +33,15 @@ import {
   safeDiv,
   VARIANT_LABELS,
 } from '../utils/formatters';
-import { getAkuisisiAnalytics } from '../utils/analytics';
+import { getAkuisisiAnalytics, getDataAnomalies } from '../utils/analytics';
 import { exportRowsToCsv } from '../utils/xlsxImporter';
-import { ChartTooltipCard, KpiCard, SectionHeader } from '../components/CommonUI';
+import {
+  ChartTooltipCard,
+  KpiCard,
+  PeriksaDataBanners,
+  SectionHeader,
+  UnitInfoStrip,
+} from '../components/CommonUI';
 
 interface AkuisisiViewProps {
   dataset: ZymunoDataset;
@@ -81,6 +87,11 @@ export const AkuisisiView: React.FC<AkuisisiViewProps> = ({
       ? `vs ${formatMonthLabel(previous.month, true)} (1–${current.activeDays})`
       : `vs ${formatMonthLabel(previous.month, true)}`
     : undefined;
+
+  const anomalies = useMemo(
+    () => getDataAnomalies(dataset, month, 'akuisisi'),
+    [dataset, month]
+  );
 
   const handleExport = () => {
     exportRowsToCsv(
@@ -174,6 +185,8 @@ export const AkuisisiView: React.FC<AkuisisiViewProps> = ({
         ))}
       </div>
 
+      <PeriksaDataBanners items={anomalies} />
+
       {/* Top KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
@@ -227,6 +240,13 @@ export const AkuisisiView: React.FC<AkuisisiViewProps> = ({
           accent="indigo"
         />
       </div>
+
+      <UnitInfoStrip
+        closing={current.closing}
+        botol={current.botol}
+        omzetSelected={current.omzetSelected}
+        activeDays={current.activeDays}
+      />
 
       {/* Funnel Strip + Variant Split */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
