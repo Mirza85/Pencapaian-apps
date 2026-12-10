@@ -20,6 +20,7 @@ import {
   Download,
   AlertTriangle,
   Megaphone,
+  CalendarRange,
 } from 'lucide-react';
 import type { DataBasis, ZymunoDataset } from '../types/zymuno';
 import {
@@ -53,20 +54,38 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   basis,
 }) => {
   const [scope, setScope] = useState<MpFilterScope>('semua');
+  const [sameDateMtd, setSameDateMtd] = useState<boolean>(true);
 
   const current = useMemo(
     () => getMarketplaceAnalytics(dataset, month, scope, basis),
     [dataset, month, scope, basis]
   );
 
+  const isPartialCurrentMonth =
+    month === dataset.metadata.currentMonth &&
+    current.activeDays > 0 &&
+    current.activeDays < current.daysInMonth;
+
   const prevMonthKey = getPrevMonth(month);
   const previous = useMemo(
     () =>
       prevMonthKey
-        ? getMarketplaceAnalytics(dataset, prevMonthKey, scope, basis)
+        ? getMarketplaceAnalytics(
+            dataset,
+            prevMonthKey,
+            scope,
+            basis,
+            isPartialCurrentMonth && sameDateMtd ? current.activeDays : undefined
+          )
         : null,
-    [dataset, prevMonthKey, scope, basis]
+    [dataset, prevMonthKey, scope, basis, isPartialCurrentMonth, sameDateMtd, current.activeDays]
   );
+
+  const momLabel = previous
+    ? isPartialCurrentMonth && sameDateMtd
+      ? `vs ${formatMonthLabel(previous.month, true)} (1–${current.activeDays})`
+      : `vs ${formatMonthLabel(previous.month, true)}`
+    : undefined;
 
   // Detect high-retur anomaly days (> 4% retur or top retur days)
   const highReturDays = useMemo(() => {
@@ -123,13 +142,30 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         title={`Marketplace — ${scopeLabel}`}
         description={`Analisis performa harian, retur/refund, efektivitas tipe iklan, dan perbandingan toko (${formatMonthLabel(month)})`}
         rightSlot={
-          <button
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export CSV
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isPartialCurrentMonth ? (
+              <button
+                onClick={() => setSameDateMtd((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                  sameDateMtd
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 shadow-xs'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <CalendarRange className="h-3.5 w-3.5" />
+                {sameDateMtd
+                  ? `MTD Sama Tanggal (1–${current.activeDays})`
+                  : 'Compare Full Bln Lalu'}
+              </button>
+            ) : null}
+            <button
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export CSV
+            </button>
+          </div>
         }
       />
 
@@ -207,6 +243,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           deltaPct={
             previous ? calcDelta(current.biayaTotal, previous.biayaTotal).pct : undefined
           }
+          deltaLabel={momLabel}
           invertGood={true}
           subtitle={`Iklan ${formatCompactIDR(current.biayaIklan)}`}
           icon={<Wallet className="h-5 w-5" />}
@@ -225,6 +262,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               ? calcDelta(current.omzetSelected, previous.omzetSelected).pct
               : undefined
           }
+          deltaLabel={momLabel}
           subtitle={
             current.isStoreScope
               ? `Omzet Iklan ${formatCompactIDR(current.adOmzetTotal)}`
@@ -242,6 +280,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               : `ROAS ${current.roas.toFixed(2)}x • ${formatNumber(current.closing)} closing`
           }
           deltaPct={previous ? calcDelta(current.cac, previous.cac).pct : undefined}
+          deltaLabel={momLabel}
           invertGood={true}
           subtitle={`ROAS ${current.roas.toFixed(2)}x`}
           icon={<Percent className="h-5 w-5" />}
@@ -264,6 +303,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               ? calcDelta(current.returValue, previous.returValue).pct
               : undefined
           }
+          deltaLabel={momLabel}
           invertGood={true}
           subtitle={
             current.isStoreScope

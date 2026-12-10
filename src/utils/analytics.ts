@@ -333,11 +333,17 @@ export function getMarketplaceAnalytics(
   dataset: ZymunoDataset,
   month: string,
   scope: MpFilterScope,
-  basis: DataBasis
+  basis: DataBasis,
+  maxDayOfMonth?: number
 ): MpSummaryResult {
   const days = getDaysInMonth(month);
   const storeMeta = dataset.stores.find((s) => s.id === scope);
   const isStoreScope = Boolean(storeMeta);
+
+  const withinDay = (date: string) => {
+    if (!maxDayOfMonth) return true;
+    return Number(date.slice(8, 10)) <= maxDayOfMonth;
+  };
 
   // Store-level aggregation (always available Jan-Dec!)
   const storeAggMap = new Map<
@@ -369,7 +375,7 @@ export function getMarketplaceAnalytics(
   >();
 
   for (const sd of dataset.storeDaily) {
-    if (sd.month !== month) continue;
+    if (sd.month !== month || !withinDay(sd.date)) continue;
 
     // Update global store leaderboard regardless of single store filter (or filtered by kanal)
     const sa = storeAggMap.get(sd.storeId);
@@ -448,7 +454,7 @@ export function getMarketplaceAnalytics(
   if (!isStoreScope) {
     const kKey = scope === 'shopee' ? 'shopee' : scope === 'lazada' ? 'lazada' : 'total';
     for (const r of dataset.marketplaceDaily) {
-      if (r.month !== month) continue;
+      if (r.month !== month || !withinDay(r.date)) continue;
       const d = Number(r.date.slice(8, 10));
       const row = dailyMap.get(d);
       if (!row) continue;
@@ -613,8 +619,11 @@ export function getVariantAnalytics(
   month: string,
   entityScope: VariantEntityScope,
   basis: DataBasis,
-  storeFilter: string = 'semua'
+  storeFilter: string = 'semua',
+  maxDayOfMonth?: number
 ): {
+  activeDays: number;
+  daysInMonth: number;
   rows: VariantBreakdownRow[];
   totals: {
     biaya: number;
@@ -639,8 +648,10 @@ export function getVariantAnalytics(
   }[];
 } {
   const variants: VariantKey[] = ['essential', 'forMen', 'forFemme'];
+  const activeDates = new Set<string>();
 
-  const aggregateForMonth = (m: string) => {
+  const aggregateForMonth = (m: string, dayCap?: number) => {
+    const within = (dt: string) => !dayCap || Number(dt.slice(8, 10)) <= dayCap;
     const acc: Record<
       VariantKey,
       { biaya: number; omzetBersih: number; omzetKotor: number; closing: number; botol: number }
@@ -652,13 +663,16 @@ export function getVariantAnalytics(
 
     if (entityScope === 'semua' || entityScope === 'marketplace') {
       for (const sd of dataset.storeDaily) {
-        if (sd.month !== m || !sd.variants) continue;
+        if (sd.month !== m || !sd.variants || !within(sd.date)) continue;
         if (
           storeFilter !== 'semua' &&
           storeFilter !== sd.kanal &&
           storeFilter !== sd.storeId
         ) {
           continue;
+        }
+        if (m === month && (sd.variants.total.omzet > 0 || sd.variants.total.biaya > 0)) {
+          activeDates.add(sd.date);
         }
         for (const v of variants) {
           const sv = sd.variants[v];
@@ -674,7 +688,10 @@ export function getVariantAnalytics(
 
     if (entityScope === 'semua' || entityScope === 'akuisisi') {
       for (const ak of dataset.akuisisiDaily) {
-        if (ak.month !== m) continue;
+        if (ak.month !== m || !within(ak.date)) continue;
+        if (m === month && (ak.totalBiaya > 0 || ak.omsetKotor > 0)) {
+          activeDates.add(ak.date);
+        }
         acc[ak.variant].biaya += ak.totalBiaya;
         acc[ak.variant].omzetBersih += ak.omsetBersih;
         acc[ak.variant].omzetKotor += ak.omsetKotor;
@@ -685,7 +702,10 @@ export function getVariantAnalytics(
 
     if (entityScope === 'semua' || entityScope === 'crm') {
       for (const cr of dataset.crmDaily) {
-        if (cr.month !== m) continue;
+        if (cr.month !== m || !within(cr.date)) continue;
+        if (m === month && (cr.omzet > 0 || cr.biayaMarketing > 0)) {
+          activeDates.add(cr.date);
+        }
         acc[cr.variant].biaya += cr.biayaMarketing;
         acc[cr.variant].omzetBersih += cr.omzet;
         acc[cr.variant].omzetKotor += cr.omzet;
@@ -697,7 +717,7 @@ export function getVariantAnalytics(
     return acc;
   };
 
-  const cur = aggregateForMonth(month);
+  const cur = aggregateForMonth(month, maxDayOfMonth);
   const sumOmzetSel = variants.reduce(
     (s, v) => s + (basis === 'bersih' ? cur[v].omzetBersih : cur[v].omzetKotor),
     0
@@ -746,6 +766,8 @@ export function getVariantAnalytics(
   });
 
   return {
+    activeDays: activeDates.size,
+    daysInMonth: getDaysInMonth(month),
     rows,
     totals: {
       biaya: sumBiaya,
@@ -765,9 +787,12 @@ export function getAkuisisiAnalytics(
   dataset: ZymunoDataset,
   month: string,
   variantFilter: 'semua' | VariantKey,
-  basis: DataBasis
+  basis: DataBasis,
+  maxDayOfMonth?: number
 ) {
   const days = getDaysInMonth(month);
+  const withinDay = (date: string) =>
+    !maxDayOfMonth || Number(date.slice(8, 10)) <= maxDayOfMonth;
   const dailyMap = new Map<
     number,
     {
@@ -832,7 +857,7 @@ export function getAkuisisiAnalytics(
   const activeDates = new Set<string>();
 
   for (const r of dataset.akuisisiDaily) {
-    if (r.month !== month) continue;
+    if (r.month !== month || !withinDay(r.date)) continue;
 
     // Collect variant totals for all variants regardless of single-variant filter
     byVariant[r.variant].biaya += r.totalBiaya;
@@ -916,9 +941,12 @@ export function getAkuisisiAnalytics(
 export function getCrmAnalytics(
   dataset: ZymunoDataset,
   month: string,
-  variantFilter: 'semua' | VariantKey
+  variantFilter: 'semua' | VariantKey,
+  maxDayOfMonth?: number
 ) {
   const days = getDaysInMonth(month);
+  const withinDay = (date: string) =>
+    !maxDayOfMonth || Number(date.slice(8, 10)) <= maxDayOfMonth;
   const dailyMap = new Map<
     number,
     {
@@ -969,14 +997,14 @@ export function getCrmAnalytics(
   let acqBiaya = 0;
   let acqOmzetKotor = 0;
   for (const a of dataset.akuisisiDaily) {
-    if (a.month !== month) continue;
+    if (a.month !== month || !withinDay(a.date)) continue;
     if (variantFilter !== 'semua' && a.variant !== variantFilter) continue;
     acqBiaya += a.totalBiaya;
     acqOmzetKotor += a.omsetKotor;
   }
 
   for (const r of dataset.crmDaily) {
-    if (r.month !== month) continue;
+    if (r.month !== month || !withinDay(r.date)) continue;
     byVariant[r.variant].closing += r.closing;
     byVariant[r.variant].botol += r.botol;
     byVariant[r.variant].omzet += r.omzet;

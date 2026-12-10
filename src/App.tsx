@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   Store,
@@ -12,6 +12,7 @@ import {
   X,
   UserCheck,
   Calendar,
+  RefreshCw,
 } from 'lucide-react';
 import rawDataset from './data/zymunoData.json';
 import type {
@@ -21,6 +22,10 @@ import type {
   ZymunoDataset,
 } from './types/zymuno';
 import { ALL_MONTHS_2026, formatMonthLabel } from './utils/formatters';
+import {
+  DEFAULT_SPREADSHEET_ID,
+  syncFromGoogleSpreadsheet,
+} from './utils/xlsxImporter';
 import { OverviewView } from './views/OverviewView';
 import { MarketplaceView } from './views/MarketplaceView';
 import { VarianView } from './views/VarianView';
@@ -32,8 +37,10 @@ import { SpreadsheetSyncModal } from './components/SpreadsheetSyncModal';
 
 const BUILTIN_DATASET = rawDataset as unknown as ZymunoDataset;
 const STORAGE_EVAL_KEY = 'zymuno_evaluasi_logs_v1';
-const STORAGE_DATA_KEY = 'zymuno_custom_dataset_v1';
+const STORAGE_DATA_KEY = 'zymuno_custom_dataset_v2';
 const STORAGE_USER_KEY = 'zymuno_active_user_v1';
+const STORAGE_SHEET_ID_KEY = 'zymuno_sheet_id_v2';
+const STORAGE_AUTOSYNC_KEY = 'zymuno_autosync_v2';
 
 const NAV_ITEMS: { id: PageKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -51,6 +58,25 @@ export function App() {
   const [basis, setBasis] = useState<DataBasis>('bersih');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [syncingLive, setSyncingLive] = useState(false);
+  const [syncStatusText, setSyncStatusText] = useState<string>('Sheets V2');
+
+  const [spreadsheetId, setSpreadsheetId] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STORAGE_SHEET_ID_KEY) || DEFAULT_SPREADSHEET_ID;
+    } catch {
+      return DEFAULT_SPREADSHEET_ID;
+    }
+  });
+
+  const [autoSync, setAutoSync] = useState<boolean>(() => {
+    try {
+      const val = localStorage.getItem(STORAGE_AUTOSYNC_KEY);
+      return val === null ? true : val === 'true';
+    } catch {
+      return true;
+    }
+  });
 
   const [dataset, setDataset] = useState<ZymunoDataset>(() => {
     try {
@@ -82,6 +108,71 @@ export function App() {
     return BUILTIN_DATASET.users[0]?.name || 'Team Zymuno';
   });
 
+  const handleUpdateDataset = useCallback((next: ZymunoDataset) => {
+    setDataset(next);
+    // Merge any new sheet evaluations that aren't already in local evaluasiList
+    if (next.evaluasiInitial?.length) {
+      setEvaluasiList((prev) => {
+        const existingIds = new Set(prev.map((p) => p.id));
+        const incoming = next.evaluasiInitial.filter((e) => !existingIds.has(e.id));
+        return incoming.length ? [...prev, ...incoming] : prev;
+      });
+    }
+    try {
+      localStorage.setItem(STORAGE_DATA_KEY, JSON.stringify(next));
+    } catch {
+      // keep in memory if storage quota exceeded
+    }
+  }, []);
+
+  const triggerLiveSync = useCallback(
+    async (silent = false) => {
+      setSyncingLive(true);
+      if (!silent) setSyncStatusText('Syncing...');
+      try {
+        const fresh = await syncFromGoogleSpreadsheet(spreadsheetId, dataset);
+        handleUpdateDataset(fresh);
+        const hhmm = new Date().toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        setSyncStatusText(`Live ${hhmm}`);
+      } catch {
+        setSyncStatusText(silent ? 'Sheets V2 (Offline)' : 'Sync Gagal');
+      } finally {
+        setSyncingLive(false);
+      }
+    },
+    [spreadsheetId, dataset, handleUpdateDataset]
+  );
+
+  // Auto-sync live from Google Sheets V2 on initial load
+  useEffect(() => {
+    if (!autoSync) return;
+    let cancelled = false;
+    (async () => {
+      setSyncingLive(true);
+      try {
+        const fresh = await syncFromGoogleSpreadsheet(spreadsheetId, BUILTIN_DATASET);
+        if (!cancelled) {
+          handleUpdateDataset(fresh);
+          const hhmm = new Date().toLocaleTimeString('id-ID', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          setSyncStatusText(`Live ${hhmm}`);
+        }
+      } catch {
+        if (!cancelled) setSyncStatusText('Sheets V2');
+      } finally {
+        if (!cancelled) setSyncingLive(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [autoSync, spreadsheetId, handleUpdateDataset]);
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_EVAL_KEY, JSON.stringify(evaluasiList));
@@ -98,17 +189,25 @@ export function App() {
     }
   }, [activeUser]);
 
-  const handleUpdateDataset = (next: ZymunoDataset) => {
-    setDataset(next);
+  useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_DATA_KEY, JSON.stringify(next));
+      localStorage.setItem(STORAGE_SHEET_ID_KEY, spreadsheetId);
     } catch {
-      // dataset might exceed localStorage 5MB quota on some browsers; keep in memory
+      // ignore
     }
-  };
+  }, [spreadsheetId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_AUTOSYNC_KEY, String(autoSync));
+    } catch {
+      // ignore
+    }
+  }, [autoSync]);
 
   const handleResetDataset = () => {
     setDataset(BUILTIN_DATASET);
+    setSyncStatusText('Snapshot V2');
     try {
       localStorage.removeItem(STORAGE_DATA_KEY);
     } catch {
@@ -195,10 +294,15 @@ export function App() {
       <div className="border-t border-slate-800/80 p-4 space-y-3">
         <button
           onClick={() => setSyncModalOpen(true)}
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-3 py-2.5 text-xs font-semibold text-slate-200 transition hover:border-emerald-500/40 hover:bg-slate-800"
+          className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900 px-3 py-2.5 text-xs font-semibold text-slate-200 transition hover:border-emerald-500/40 hover:bg-slate-800"
         >
-          <FileSpreadsheet className="h-4 w-4 text-emerald-400" />
-          Sync Spreadsheet (.xlsx)
+          <span className="flex items-center gap-2">
+            <FileSpreadsheet className="h-4 w-4 text-emerald-400" />
+            Database Sheet V2
+          </span>
+          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+            {syncStatusText}
+          </span>
         </button>
 
         <div className="rounded-xl bg-slate-900/90 p-3 text-[11px] text-slate-400">
@@ -263,7 +367,7 @@ export function App() {
                   {[...ALL_MONTHS_2026].reverse().map((m) => (
                     <option key={m} value={m}>
                       {formatMonthLabel(m)}
-                      {m === dataset.metadata.currentMonth ? ' (Berjalan)' : ''}
+                      {m === dataset.metadata.currentMonth ? ' (Real-Time)' : ''}
                     </option>
                   ))}
                 </select>
@@ -314,11 +418,24 @@ export function App() {
               </div>
 
               <button
-                onClick={() => setSyncModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                onClick={() => triggerLiveSync(false)}
+                disabled={syncingLive}
+                title="Ambil data terbaru dari Google Sheets Data Zymuno Apps V2"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
               >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">Database Sheet</span>
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${syncingLive ? 'animate-spin' : ''}`}
+                />
+                <span className="hidden sm:inline">{syncStatusText}</span>
+              </button>
+
+              <button
+                onClick={() => setSyncModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                title="Pengaturan Database Google Sheets"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+                <span className="hidden md:inline">Database</span>
               </button>
             </div>
           </div>
@@ -364,6 +481,10 @@ export function App() {
         open={syncModalOpen}
         onClose={() => setSyncModalOpen(false)}
         dataset={dataset}
+        spreadsheetId={spreadsheetId}
+        onChangeSpreadsheetId={setSpreadsheetId}
+        autoSync={autoSync}
+        onToggleAutoSync={setAutoSync}
         onUpdateDataset={handleUpdateDataset}
         onResetDataset={handleResetDataset}
       />

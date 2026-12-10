@@ -19,6 +19,7 @@ import {
   PhoneCall,
   CheckCircle2,
   RotateCcw,
+  CalendarRange,
 } from 'lucide-react';
 import type { DataBasis, VariantKey, ZymunoDataset } from '../types/zymuno';
 import {
@@ -48,18 +49,38 @@ export const AkuisisiView: React.FC<AkuisisiViewProps> = ({
   basis,
 }) => {
   const [variant, setVariant] = useState<'semua' | VariantKey>('semua');
+  const [sameDateMtd, setSameDateMtd] = useState<boolean>(true);
 
   const current = useMemo(
     () => getAkuisisiAnalytics(dataset, month, variant, basis),
     [dataset, month, variant, basis]
   );
 
+  const isPartialCurrentMonth =
+    month === dataset.metadata.currentMonth &&
+    current.activeDays > 0 &&
+    current.activeDays < current.daysInMonth;
+
   const prevKey = getPrevMonth(month);
   const previous = useMemo(
     () =>
-      prevKey ? getAkuisisiAnalytics(dataset, prevKey, variant, basis) : null,
-    [dataset, prevKey, variant, basis]
+      prevKey
+        ? getAkuisisiAnalytics(
+            dataset,
+            prevKey,
+            variant,
+            basis,
+            isPartialCurrentMonth && sameDateMtd ? current.activeDays : undefined
+          )
+        : null,
+    [dataset, prevKey, variant, basis, isPartialCurrentMonth, sameDateMtd, current.activeDays]
   );
+
+  const momLabel = previous
+    ? isPartialCurrentMonth && sameDateMtd
+      ? `vs ${formatMonthLabel(previous.month, true)} (1–${current.activeDays})`
+      : `vs ${formatMonthLabel(previous.month, true)}`
+    : undefined;
 
   const handleExport = () => {
     exportRowsToCsv(
@@ -99,13 +120,30 @@ export const AkuisisiView: React.FC<AkuisisiViewProps> = ({
         title={`Akuisisi — ${formatMonthLabel(month)}`}
         description="Analisis iklan akuisisi (PPN 11% & Subsidi Ongkir), funnel Lead CS hingga Closing, Up Sell botol, dan retur"
         rightSlot={
-          <button
-            onClick={handleExport}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export CSV
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isPartialCurrentMonth ? (
+              <button
+                onClick={() => setSameDateMtd((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                  sameDateMtd
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 shadow-xs'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <CalendarRange className="h-3.5 w-3.5" />
+                {sameDateMtd
+                  ? `MTD Sama Tanggal (1–${current.activeDays})`
+                  : 'Compare Full Bln Lalu'}
+              </button>
+            ) : null}
+            <button
+              onClick={handleExport}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export CSV
+            </button>
+          </div>
         }
       />
 
@@ -145,6 +183,7 @@ export const AkuisisiView: React.FC<AkuisisiViewProps> = ({
           deltaPct={
             previous ? calcDelta(current.totalBiaya, previous.totalBiaya).pct : undefined
           }
+          deltaLabel={momLabel}
           invertGood={true}
           subtitle={`Subsidi ${formatCompactIDR(current.biayaNonIklan)}`}
           icon={<Wallet className="h-5 w-5" />}
@@ -159,6 +198,7 @@ export const AkuisisiView: React.FC<AkuisisiViewProps> = ({
               ? calcDelta(current.omzetSelected, previous.omzetSelected).pct
               : undefined
           }
+          deltaLabel={momLabel}
           subtitle={`Kotor ${formatCompactIDR(current.omsetKotor)} • Bersih ${formatCompactIDR(current.omsetBersih)}`}
           icon={<TrendingUp className="h-5 w-5" />}
           accent="emerald"
@@ -168,6 +208,7 @@ export const AkuisisiView: React.FC<AkuisisiViewProps> = ({
           value={formatPct(current.cac)}
           fullValue={`CAC Kotor ${formatPct(current.cacKotor)} • CAC Bersih ${formatPct(current.cacBersih)}`}
           deltaPct={previous ? calcDelta(current.cac, previous.cac).pct : undefined}
+          deltaLabel={momLabel}
           invertGood={true}
           subtitle={`ROAS ${current.roas.toFixed(2)}x`}
           icon={<Percent className="h-5 w-5" />}
@@ -180,6 +221,7 @@ export const AkuisisiView: React.FC<AkuisisiViewProps> = ({
           deltaPct={
             previous ? calcDelta(current.closing, previous.closing).pct : undefined
           }
+          deltaLabel={momLabel}
           subtitle={`CR ${formatPct(current.closingRate)} • UpSell ${current.upSell.toFixed(2)} btl`}
           icon={<Users className="h-5 w-5" />}
           accent="indigo"

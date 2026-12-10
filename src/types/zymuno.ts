@@ -181,6 +181,7 @@ export interface ZymunoDataset {
     todayDayDec: number;
     daysInDec: number;
     sourceNote: string;
+    spreadsheetId?: string;
     syncedAt?: string;
   };
   stores: StoreMeta[];

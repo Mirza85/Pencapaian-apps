@@ -17,6 +17,7 @@ import {
   HeartHandshake,
   Download,
   PieChart as PieIcon,
+  CalendarRange,
 } from 'lucide-react';
 import type { VariantKey, ZymunoDataset } from '../types/zymuno';
 import {
@@ -41,17 +42,37 @@ interface CrmViewProps {
 
 export const CrmView: React.FC<CrmViewProps> = ({ dataset, month }) => {
   const [variant, setVariant] = useState<'semua' | VariantKey>('semua');
+  const [sameDateMtd, setSameDateMtd] = useState<boolean>(true);
 
   const current = useMemo(
     () => getCrmAnalytics(dataset, month, variant),
     [dataset, month, variant]
   );
 
+  const isPartialCurrentMonth =
+    month === dataset.metadata.currentMonth &&
+    current.activeDays > 0 &&
+    current.activeDays < current.daysInMonth;
+
   const prevKey = getPrevMonth(month);
   const previous = useMemo(
-    () => (prevKey ? getCrmAnalytics(dataset, prevKey, variant) : null),
-    [dataset, prevKey, variant]
+    () =>
+      prevKey
+        ? getCrmAnalytics(
+            dataset,
+            prevKey,
+            variant,
+            isPartialCurrentMonth && sameDateMtd ? current.activeDays : undefined
+          )
+        : null,
+    [dataset, prevKey, variant, isPartialCurrentMonth, sameDateMtd, current.activeDays]
   );
+
+  const momLabel = previous
+    ? isPartialCurrentMonth && sameDateMtd
+      ? `vs ${formatMonthLabel(previous.month, true)} (1–${current.activeDays})`
+      : `vs ${formatMonthLabel(previous.month, true)}`
+    : undefined;
 
   const handleExport = () => {
     exportRowsToCsv(
@@ -75,13 +96,30 @@ export const CrmView: React.FC<CrmViewProps> = ({ dataset, month }) => {
         title={`CRM & Repeat Order — ${formatMonthLabel(month)}`}
         description="Analisis pencapaian tim CRM (Total Closing, Botol, Omzet, Kontribusi thd Acq + CRM, dan Biaya Marketing)"
         rightSlot={
-          <button
-            onClick={handleExport}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export CSV
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isPartialCurrentMonth ? (
+              <button
+                onClick={() => setSameDateMtd((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                  sameDateMtd
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 shadow-xs'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <CalendarRange className="h-3.5 w-3.5" />
+                {sameDateMtd
+                  ? `MTD Sama Tanggal (1–${current.activeDays})`
+                  : 'Compare Full Bln Lalu'}
+              </button>
+            ) : null}
+            <button
+              onClick={handleExport}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export CSV
+            </button>
+          </div>
         }
       />
 
@@ -123,6 +161,7 @@ export const CrmView: React.FC<CrmViewProps> = ({ dataset, month }) => {
               ? calcDelta(current.biayaMarketing, previous.biayaMarketing).pct
               : undefined
           }
+          deltaLabel={momLabel}
           invertGood={true}
           subtitle={`ROAS CRM ${current.roasCrm.toFixed(1)}x`}
           icon={<Wallet className="h-5 w-5" />}
@@ -133,6 +172,7 @@ export const CrmView: React.FC<CrmViewProps> = ({ dataset, month }) => {
           value={formatCompactIDR(current.omzet)}
           fullValue={formatIDR(current.omzet)}
           deltaPct={previous ? calcDelta(current.omzet, previous.omzet).pct : undefined}
+          deltaLabel={momLabel}
           subtitle={`Kontribusi ${formatPct(current.kontribusiTerhadapAcqCrm)} thd Acq+CRM`}
           icon={<TrendingUp className="h-5 w-5" />}
           accent="emerald"
@@ -142,6 +182,7 @@ export const CrmView: React.FC<CrmViewProps> = ({ dataset, month }) => {
           value={formatPct(current.cacCrm)}
           fullValue={`Blended %CAC Acq + CRM: ${formatPct(current.blendedCacAcqCrm)}`}
           deltaPct={previous ? calcDelta(current.cacCrm, previous.cacCrm).pct : undefined}
+          deltaLabel={momLabel}
           invertGood={true}
           subtitle={`Blended Acq+CRM: ${formatPct(current.blendedCacAcqCrm)}`}
           icon={<Percent className="h-5 w-5" />}
@@ -152,6 +193,7 @@ export const CrmView: React.FC<CrmViewProps> = ({ dataset, month }) => {
           value={`${formatNumber(current.closing)} Closing`}
           fullValue={`${formatNumber(current.botol)} botol • Avg ${current.upSell.toFixed(2)} btl/trx`}
           deltaPct={previous ? calcDelta(current.closing, previous.closing).pct : undefined}
+          deltaLabel={momLabel}
           subtitle={`${formatNumber(current.botol)} botol`}
           icon={<HeartHandshake className="h-5 w-5" />}
           accent="indigo"

@@ -11,21 +11,23 @@ import {
   ResponsiveContainer,
   Legend,
 } from 'recharts';
-import { Package, Wallet, TrendingUp, Percent, Layers } from 'lucide-react';
+import { Package, Wallet, TrendingUp, Percent, Layers, CalendarRange } from 'lucide-react';
 import type { DataBasis, ZymunoDataset } from '../types/zymuno';
 import {
+  calcDelta,
   formatCompactIDR,
   formatIDR,
   formatMonthLabel,
   formatNumber,
   formatPct,
+  getPrevMonth,
   VARIANT_LABELS,
 } from '../utils/formatters';
 import {
   getVariantAnalytics,
   type VariantEntityScope,
 } from '../utils/analytics';
-import { ChartTooltipCard, KpiCard, SectionHeader } from '../components/CommonUI';
+import { ChartTooltipCard, DeltaBadge, KpiCard, SectionHeader } from '../components/CommonUI';
 
 interface VarianViewProps {
   dataset: ZymunoDataset;
@@ -58,11 +60,39 @@ export const VarianView: React.FC<VarianViewProps> = ({
 }) => {
   const [entityScope, setEntityScope] = useState<VariantEntityScope>('semua');
   const [storeFilter, setStoreFilter] = useState<string>('semua');
+  const [sameDateMtd, setSameDateMtd] = useState<boolean>(true);
 
   const analytics = useMemo(
     () => getVariantAnalytics(dataset, month, entityScope, basis, storeFilter),
     [dataset, month, entityScope, basis, storeFilter]
   );
+
+  const isPartialCurrentMonth =
+    month === dataset.metadata.currentMonth &&
+    analytics.activeDays > 0 &&
+    analytics.activeDays < analytics.daysInMonth;
+
+  const prevMonthKey = getPrevMonth(month);
+  const previous = useMemo(
+    () =>
+      prevMonthKey
+        ? getVariantAnalytics(
+            dataset,
+            prevMonthKey,
+            entityScope,
+            basis,
+            storeFilter,
+            isPartialCurrentMonth && sameDateMtd ? analytics.activeDays : undefined
+          )
+        : null,
+    [dataset, prevMonthKey, entityScope, basis, storeFilter, isPartialCurrentMonth, sameDateMtd, analytics.activeDays]
+  );
+
+  const momLabel = previous
+    ? isPartialCurrentMonth && sameDateMtd
+      ? `vs ${formatMonthLabel(prevMonthKey!, true)} (1–${analytics.activeDays})`
+      : `vs ${formatMonthLabel(prevMonthKey!, true)}`
+    : undefined;
 
   const trendChartData = useMemo(
     () =>
@@ -78,6 +108,23 @@ export const VarianView: React.FC<VarianViewProps> = ({
       <SectionHeader
         title={`Data Varian Produk — ${formatMonthLabel(month)}`}
         description="Perbandingan Biaya, Omzet, CAC, dan Kontribusi untuk Zymuno Essential, For Men, dan For Femme"
+        rightSlot={
+          isPartialCurrentMonth ? (
+            <button
+              onClick={() => setSameDateMtd((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                sameDateMtd
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 shadow-xs'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <CalendarRange className="h-3.5 w-3.5" />
+              {sameDateMtd
+                ? `MTD Sama Tanggal (1–${analytics.activeDays})`
+                : 'Compare Full Bln Lalu'}
+            </button>
+          ) : null
+        }
       />
 
       {/* Entity & Store Filters */}
@@ -135,6 +182,13 @@ export const VarianView: React.FC<VarianViewProps> = ({
           title="Total Biaya Varian"
           value={formatCompactIDR(analytics.totals.biaya)}
           fullValue={formatIDR(analytics.totals.biaya)}
+          deltaPct={
+            previous
+              ? calcDelta(analytics.totals.biaya, previous.totals.biaya).pct
+              : undefined
+          }
+          deltaLabel={momLabel}
+          invertGood={true}
           subtitle={`Scope: ${entityScope}`}
           icon={<Wallet className="h-5 w-5" />}
           accent="rose"
@@ -143,6 +197,15 @@ export const VarianView: React.FC<VarianViewProps> = ({
           title={`Total Omzet Varian (${basis})`}
           value={formatCompactIDR(analytics.totals.omzetSelected)}
           fullValue={formatIDR(analytics.totals.omzetSelected)}
+          deltaPct={
+            previous
+              ? calcDelta(
+                  analytics.totals.omzetSelected,
+                  previous.totals.omzetSelected
+                ).pct
+              : undefined
+          }
+          deltaLabel={momLabel}
           subtitle={`Kotor ${formatCompactIDR(analytics.totals.omzetKotor)}`}
           icon={<TrendingUp className="h-5 w-5" />}
           accent="emerald"
@@ -151,6 +214,11 @@ export const VarianView: React.FC<VarianViewProps> = ({
           title="CAC Rata-rata Varian"
           value={formatPct(analytics.totals.cac)}
           fullValue={`Biaya / Omzet ${basis}`}
+          deltaPct={
+            previous ? calcDelta(analytics.totals.cac, previous.totals.cac).pct : undefined
+          }
+          deltaLabel={momLabel}
+          invertGood={true}
           subtitle="Blended seluruh varian"
           icon={<Percent className="h-5 w-5" />}
           accent="amber"
@@ -159,6 +227,15 @@ export const VarianView: React.FC<VarianViewProps> = ({
           title="Total Pesanan / Closing"
           value={formatNumber(analytics.totals.closingOrPesanan)}
           fullValue={`${formatNumber(analytics.totals.botol)} botol / unit`}
+          deltaPct={
+            previous
+              ? calcDelta(
+                  analytics.totals.closingOrPesanan,
+                  previous.totals.closingOrPesanan
+                ).pct
+              : undefined
+          }
+          deltaLabel={momLabel}
           subtitle={`${formatNumber(analytics.totals.botol)} botol tercatat`}
           icon={<Package className="h-5 w-5" />}
           accent="blue"
@@ -169,6 +246,10 @@ export const VarianView: React.FC<VarianViewProps> = ({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {analytics.rows.map((row) => {
           const style = VARIANT_COLORS[row.variant];
+          const prevVar = previous?.rows.find((p) => p.variant === row.variant);
+          const varOmzDelta = prevVar
+            ? calcDelta(row.omzetSelected, prevVar.omzetSelected).pct
+            : undefined;
           return (
             <div
               key={row.variant}
@@ -181,9 +262,14 @@ export const VarianView: React.FC<VarianViewProps> = ({
                     {VARIANT_LABELS[row.variant]}
                   </h3>
                 </div>
-                <span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold text-slate-800 shadow-2xs ring-1 ring-slate-200 tabular-nums">
-                  Share {(row.kontribusiOmzetPct * 100).toFixed(1)}%
-                </span>
+                <div className="flex items-center gap-1.5">
+                  {varOmzDelta !== undefined ? (
+                    <DeltaBadge pct={varOmzDelta} label="" />
+                  ) : null}
+                  <span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold text-slate-800 shadow-2xs ring-1 ring-slate-200 tabular-nums">
+                    Share {(row.kontribusiOmzetPct * 100).toFixed(1)}%
+                  </span>
+                </div>
               </div>
 
               <div className="mt-4 grid grid-cols-3 gap-3 rounded-xl bg-white p-3.5 ring-1 ring-slate-200/70">

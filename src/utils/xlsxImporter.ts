@@ -10,6 +10,15 @@ import type {
   ZymunoDataset,
 } from '../types/zymuno';
 
+export const DEFAULT_SPREADSHEET_ID = '1RgK7loAiR0biQZGFBlj0cMomj65Mkkr-GEE1DNBHFpA';
+
+export function extractSpreadsheetId(input: string): string {
+  const trimmed = input.trim();
+  const match = trimmed.match(/\/d\/([a-zA-Z0-9-_]+)/);
+  if (match) return match[1];
+  return trimmed || DEFAULT_SPREADSHEET_ID;
+}
+
 const MONTH_MAP: Record<string, number> = {
   januari: 1,
   februari: 2,
@@ -151,11 +160,12 @@ function parseRtRows(aoa: unknown[][], isGross: boolean): Record<string, MpDaySi
   return result;
 }
 
-export async function parseZymunoWorkbook(
-  file: File,
-  fallbackDataset: ZymunoDataset
-): Promise<ZymunoDataset> {
-  const buf = await file.arrayBuffer();
+export function parseWorkbookArrayBuffer(
+  buf: ArrayBuffer,
+  sourceNote: string,
+  fallbackDataset: ZymunoDataset,
+  spreadsheetId?: string
+): ZymunoDataset {
   const wb = XLSX.read(buf, { type: 'array' });
 
   const rtb = parseRtRows(sheetToAoA(wb, 'Real TIme Bersih All Kanal'), false);
@@ -310,18 +320,125 @@ export async function parseZymunoWorkbook(
     }
   }
 
+  // Parse Estimasi header (live today() date, day of month, elapsed days)
+  let currentMonth = fallbackDataset.metadata.currentMonth;
+  let todayDayDec = fallbackDataset.metadata.todayDayDec;
+  let elapsedDaysDec = fallbackDataset.metadata.elapsedDaysDec;
+  const estAoA = sheetToAoA(wb, 'Estimasi');
+  if (estAoA[0]) {
+    const todayVal = estAoA[0][6];
+    if (typeof todayVal === 'number' && todayVal > 40000) {
+      const iso = excelSerialToIso(todayVal);
+      currentMonth = iso.slice(0, 7);
+    }
+    if (typeof estAoA[0][7] === 'number' && estAoA[0][7] > 0) {
+      todayDayDec = Math.round(estAoA[0][7]);
+    }
+    if (typeof estAoA[0][8] === 'number' && estAoA[0][8] > 0) {
+      elapsedDaysDec = Math.round(estAoA[0][8]);
+    }
+  }
+
+  // Parse Evaluasi sheet rows
+  const evAoA = sheetToAoA(wb, 'Evaluasi');
+  const sheetEvaluasi: EvaluasiRecord[] = [];
+  for (let r = 1; r < evAoA.length; r++) {
+    const row = evAoA[r] || [];
+    if (!row[0]) continue;
+    let snap = row[13] ?? null;
+    if (typeof snap === 'string' && snap.trim().startsWith('{')) {
+      try {
+        snap = JSON.parse(snap);
+      } catch {
+        // keep string
+      }
+    }
+    sheetEvaluasi.push({
+      id: String(row[0] ?? ''),
+      createdAt: String(row[1] ?? ''),
+      updatedAt: String(row[2] ?? ''),
+      version: String(row[3] ?? '1'),
+      judul: String(row[4] ?? ''),
+      tanggalEvaluasi: String(row[5] ?? ''),
+      evaluasi: String(row[6] ?? ''),
+      hasil: String(row[7] ?? ''),
+      tindakLanjut: String(row[8] ?? ''),
+      oleh: String(row[9] ?? ''),
+      pic: String(row[10] ?? ''),
+      deadline: String(row[11] ?? ''),
+      status: String(row[12] ?? 'Open'),
+      snapshot: snap as EvaluasiRecord['snapshot'],
+    });
+  }
+
+  // Parse Database entitas users
+  const dbAoA = sheetToAoA(wb, 'Database entitas');
+  const parsedUsers = [...fallbackDataset.users];
+  if (dbAoA.length > 2) {
+    const found: { name: string; jobdesk: string }[] = [];
+    for (let r = 2; r < dbAoA.length; r++) {
+      const row = dbAoA[r] || [];
+      if (row[4]) {
+        found.push({
+          name: String(row[4]).trim(),
+          jobdesk: String(row[5] ?? '').trim(),
+        });
+      }
+    }
+    if (found.length > 0) {
+      parsedUsers.splice(0, parsedUsers.length, ...found);
+    }
+  }
+
   return {
     ...fallbackDataset,
     metadata: {
       ...fallbackDataset.metadata,
-      sourceNote: file.name,
+      currentMonth,
+      todayDayDec,
+      elapsedDaysDec,
+      sourceNote,
+      spreadsheetId: spreadsheetId ?? fallbackDataset.metadata.spreadsheetId,
       syncedAt: new Date().toISOString(),
     },
+    users: parsedUsers,
     marketplaceDaily,
     akuisisiDaily: akuisisiDaily.length ? akuisisiDaily : fallbackDataset.akuisisiDaily,
     crmDaily: crmDaily.length ? crmDaily : fallbackDataset.crmDaily,
     storeDaily: storeDaily.length ? storeDaily : fallbackDataset.storeDaily,
+    evaluasiInitial: sheetEvaluasi.length ? sheetEvaluasi : fallbackDataset.evaluasiInitial,
   };
+}
+
+export async function parseZymunoWorkbook(
+  file: File,
+  fallbackDataset: ZymunoDataset
+): Promise<ZymunoDataset> {
+  const buf = await file.arrayBuffer();
+  return parseWorkbookArrayBuffer(buf, file.name, fallbackDataset);
+}
+
+export async function syncFromGoogleSpreadsheet(
+  sheetIdOrUrl: string,
+  fallbackDataset: ZymunoDataset
+): Promise<ZymunoDataset> {
+  const sheetId = extractSpreadsheetId(sheetIdOrUrl);
+  const exportUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+    sheetId
+  )}/export?format=xlsx`;
+  const resp = await fetch(exportUrl, { cache: 'no-store' });
+  if (!resp.ok) {
+    throw new Error(
+      `HTTP ${resp.status} saat mengambil Google Sheet (${sheetId}). Pastikan akses sheet minimal "Anyone with the link can view".`
+    );
+  }
+  const buf = await resp.arrayBuffer();
+  return parseWorkbookArrayBuffer(
+    buf,
+    `Data Zymuno Apps V2 (Google Sheets Live)`,
+    fallbackDataset,
+    sheetId
+  );
 }
 
 export function exportEvaluasiToCsv(records: EvaluasiRecord[]) {
