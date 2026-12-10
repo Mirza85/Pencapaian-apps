@@ -2,6 +2,9 @@
 
 Dashboard analitik performa penjualan & efisiensi pemasaran **Zymuno** lintas entitas **Marketplace (Shopee & Lazada)**, **Akuisisi**, dan **CRM**.
 
+- **Live Hosting (Cloudflare Workers)**: https://pencapaian-zymuno.mirzaaliarsyad85.workers.dev
+- **Database Utama**: Terhubung langsung ke Google Spreadsheet *Data Zymuno Apps V2* (auto-sync saat membuka web + sync manual 1-klik).
+
 ## Fitur Utama (7 Menu)
 
 1. **Overview**: Omzet Bersih & Omzet Kotor gabungan seluruh entitas, filter bulan dengan indikator MoM (termasuk mode MTD Apple-to-Apple), kartu komparasi multi-bulan, grafik kontribusi harian per kanal, dan proyeksi real-time untuk bulan berjalan.
