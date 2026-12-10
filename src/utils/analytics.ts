@@ -1,0 +1,1299 @@
+import {
+  ALL_MONTHS_2026,
+  calcDelta,
+  getDaysInMonth,
+  getPrevMonth,
+  safeDiv,
+} from './formatters';
+import type {
+  DataBasis,
+  EvaluasiPeriodSnapshot,
+  KanalKey,
+  VariantKey,
+  ZymunoDataset,
+} from '../types/zymuno';
+
+export interface EntityMetrics {
+  biaya: number;
+  biayaIklan: number;
+  biayaPlatform: number;
+  biayaNonIklan: number;
+  omzetBersih: number;
+  omzetKotor: number;
+  omzetSelected: number;
+  returValue: number;
+  closing: number;
+  botol: number;
+  cacBersih: number;
+  cacKotor: number;
+  cacSelected: number;
+  roas: number;
+}
+
+export interface OverviewMonthSummary {
+  month: string;
+  activeDays: number;
+  daysInMonth: number;
+  isCurrentPartialMonth: boolean;
+  total: EntityMetrics;
+  marketplace: EntityMetrics;
+  akuisisi: EntityMetrics;
+  crm: EntityMetrics;
+  hasMpRealtime: boolean;
+  mpStoreAdFallbackBiaya: number;
+  mpStoreAdFallbackOmzet: number;
+}
+
+export interface OverviewDailyPoint {
+  date: string;
+  day: number;
+  label: string;
+  mpOmzet: number;
+  akuisisiOmzet: number;
+  crmOmzet: number;
+  totalOmzet: number;
+  mpBiaya: number;
+  akuisisiBiaya: number;
+  crmBiaya: number;
+  totalBiaya: number;
+  cac: number;
+}
+
+function makeEmptyEntity(): EntityMetrics {
+  return {
+    biaya: 0,
+    biayaIklan: 0,
+    biayaPlatform: 0,
+    biayaNonIklan: 0,
+    omzetBersih: 0,
+    omzetKotor: 0,
+    omzetSelected: 0,
+    returValue: 0,
+    closing: 0,
+    botol: 0,
+    cacBersih: 0,
+    cacKotor: 0,
+    cacSelected: 0,
+    roas: 0,
+  };
+}
+
+function finalizeEntity(e: EntityMetrics, basis: DataBasis): EntityMetrics {
+  const omzetSelected = basis === 'bersih' ? e.omzetBersih : e.omzetKotor;
+  return {
+    ...e,
+    omzetSelected,
+    cacBersih: safeDiv(e.biaya, e.omzetBersih),
+    cacKotor: safeDiv(e.biaya, e.omzetKotor),
+    cacSelected: safeDiv(e.biaya, omzetSelected),
+    roas: safeDiv(omzetSelected, e.biaya),
+  };
+}
+
+export function getOverviewMonthSummary(
+  dataset: ZymunoDataset,
+  month: string,
+  basis: DataBasis,
+  maxDayOfMonth?: number
+): OverviewMonthSummary {
+  const mp = makeEmptyEntity();
+  const ak = makeEmptyEntity();
+  const crm = makeEmptyEntity();
+  const activeDates = new Set<string>();
+  let hasMpRealtime = false;
+
+  const withinDay = (date: string) => {
+    if (!maxDayOfMonth) return true;
+    const d = Number(date.slice(8, 10));
+    return d <= maxDayOfMonth;
+  };
+
+  for (const r of dataset.marketplaceDaily) {
+    if (r.month !== month || !withinDay(r.date)) continue;
+    const b = r.bersih?.total;
+    const k = r.kotor?.total;
+    const bOmz = b?.omzet ?? 0;
+    const kOmz = k?.omzet ?? 0;
+    const biaya = b?.biaya ?? k?.biaya ?? 0;
+    if (bOmz > 0 || kOmz > 0 || biaya > 0) {
+      hasMpRealtime = true;
+      activeDates.add(r.date);
+    }
+    mp.omzetBersih += bOmz;
+    mp.omzetKotor += kOmz;
+    mp.biaya += biaya;
+    mp.biayaIklan += b?.iklan ?? k?.iklan ?? 0;
+    mp.biayaPlatform += b?.platform ?? k?.platform ?? 0;
+    mp.biayaNonIklan += b?.nonIklan ?? k?.nonIklan ?? 0;
+    mp.closing += basis === 'bersih' ? (b?.closing ?? 0) : (k?.closing ?? 0);
+    mp.botol += basis === 'bersih' ? (b?.botol ?? 0) : (k?.botol ?? 0);
+    mp.returValue += r.kotor?.retur?.total.value ?? Math.max(0, kOmz - bOmz);
+  }
+
+  for (const r of dataset.akuisisiDaily) {
+    if (r.month !== month || !withinDay(r.date)) continue;
+    if (r.totalBiaya > 0 || r.omsetKotor > 0 || r.omsetBersih > 0) {
+      activeDates.add(r.date);
+    }
+    ak.biaya += r.totalBiaya;
+    ak.biayaIklan += r.biayaIklan;
+    ak.biayaNonIklan += r.biayaNonIklan;
+    ak.omzetBersih += r.omsetBersih;
+    ak.omzetKotor += r.omsetKotor;
+    ak.closing += r.closing;
+    ak.botol += r.botol;
+    ak.returValue += Math.max(0, r.omsetKotor - r.omsetBersih);
+  }
+
+  for (const r of dataset.crmDaily) {
+    if (r.month !== month || !withinDay(r.date)) continue;
+    if (r.omzet > 0 || r.biayaMarketing > 0) {
+      activeDates.add(r.date);
+    }
+    crm.biaya += r.biayaMarketing;
+    crm.biayaIklan += r.biayaMarketing;
+    crm.omzetBersih += r.omzet;
+    crm.omzetKotor += r.omzet;
+    crm.closing += r.closing;
+    crm.botol += r.botol;
+  }
+
+  // Also check store ad spend fallback for Jan-Jun when MP RTB/RTM isn't available
+  let mpStoreAdFallbackBiaya = 0;
+  let mpStoreAdFallbackOmzet = 0;
+  for (const s of dataset.storeDaily) {
+    if (s.month !== month || !withinDay(s.date)) continue;
+    mpStoreAdFallbackBiaya += s.biayaIklanTotal;
+    mpStoreAdFallbackOmzet += s.omzetIklanTotal;
+  }
+
+  const totalRaw = makeEmptyEntity();
+  for (const part of [mp, ak, crm]) {
+    totalRaw.biaya += part.biaya;
+    totalRaw.biayaIklan += part.biayaIklan;
+    totalRaw.biayaPlatform += part.biayaPlatform;
+    totalRaw.biayaNonIklan += part.biayaNonIklan;
+    totalRaw.omzetBersih += part.omzetBersih;
+    totalRaw.omzetKotor += part.omzetKotor;
+    totalRaw.returValue += part.returValue;
+    totalRaw.closing += part.closing;
+    totalRaw.botol += part.botol;
+  }
+
+  const daysInMonth = getDaysInMonth(month);
+  const activeDays = activeDates.size;
+
+  return {
+    month,
+    activeDays,
+    daysInMonth,
+    isCurrentPartialMonth:
+      month === dataset.metadata.currentMonth && activeDays < daysInMonth,
+    total: finalizeEntity(totalRaw, basis),
+    marketplace: finalizeEntity(mp, basis),
+    akuisisi: finalizeEntity(ak, basis),
+    crm: finalizeEntity(crm, basis),
+    hasMpRealtime,
+    mpStoreAdFallbackBiaya,
+    mpStoreAdFallbackOmzet,
+  };
+}
+
+export function getOverviewDailySeries(
+  dataset: ZymunoDataset,
+  month: string,
+  basis: DataBasis
+): OverviewDailyPoint[] {
+  const days = getDaysInMonth(month);
+  const byDate = new Map<string, OverviewDailyPoint>();
+
+  for (let d = 1; d <= days; d++) {
+    const date = `${month}-${String(d).padStart(2, '0')}`;
+    byDate.set(date, {
+      date,
+      day: d,
+      label: String(d).padStart(2, '0'),
+      mpOmzet: 0,
+      akuisisiOmzet: 0,
+      crmOmzet: 0,
+      totalOmzet: 0,
+      mpBiaya: 0,
+      akuisisiBiaya: 0,
+      crmBiaya: 0,
+      totalBiaya: 0,
+      cac: 0,
+    });
+  }
+
+  for (const r of dataset.marketplaceDaily) {
+    if (r.month !== month) continue;
+    const pt = byDate.get(r.date);
+    if (!pt) continue;
+    const side = basis === 'bersih' ? r.bersih : r.kotor;
+    pt.mpOmzet += side?.total.omzet ?? 0;
+    pt.mpBiaya += r.bersih?.total.biaya ?? r.kotor?.total.biaya ?? 0;
+  }
+
+  for (const r of dataset.akuisisiDaily) {
+    if (r.month !== month) continue;
+    const pt = byDate.get(r.date);
+    if (!pt) continue;
+    pt.akuisisiOmzet += basis === 'bersih' ? r.omsetBersih : r.omsetKotor;
+    pt.akuisisiBiaya += r.totalBiaya;
+  }
+
+  for (const r of dataset.crmDaily) {
+    if (r.month !== month) continue;
+    const pt = byDate.get(r.date);
+    if (!pt) continue;
+    pt.crmOmzet += r.omzet;
+    pt.crmBiaya += r.biayaMarketing;
+  }
+
+  return Array.from(byDate.values()).map((pt) => {
+    const totalOmzet = pt.mpOmzet + pt.akuisisiOmzet + pt.crmOmzet;
+    const totalBiaya = pt.mpBiaya + pt.akuisisiBiaya + pt.crmBiaya;
+    return {
+      ...pt,
+      totalOmzet,
+      totalBiaya,
+      cac: safeDiv(totalBiaya, totalOmzet),
+    };
+  });
+}
+
+// Marketplace analytics (supports 'semua' | 'shopee' | 'lazada' | storeId)
+export type MpFilterScope = 'semua' | 'shopee' | 'lazada' | string;
+
+export interface MpSummaryResult {
+  month: string;
+  scope: MpFilterScope;
+  isStoreScope: boolean;
+  hasRealtimeSummary: boolean;
+  activeDays: number;
+  daysInMonth: number;
+  omzetBersih: number;
+  omzetKotor: number;
+  omzetSelected: number;
+  biayaTotal: number;
+  biayaIklan: number;
+  biayaPlatform: number;
+  biayaNonIklan: number;
+  closing: number;
+  botol: number;
+  cac: number;
+  roas: number;
+  returPaket: number;
+  returBotol: number;
+  returValue: number;
+  returPct: number;
+  adSpendTotal: number;
+  adOmzetTotal: number;
+  adRoas: number;
+  adCac: number;
+  dailySeries: {
+    date: string;
+    day: number;
+    label: string;
+    omzetBersih: number;
+    omzetKotor: number;
+    omzetSelected: number;
+    biaya: number;
+    biayaIklan: number;
+    biayaPlatform: number;
+    returValue: number;
+    closing: number;
+    cac: number;
+  }[];
+  adChannels: {
+    key: string;
+    biaya: number;
+    omzet: number;
+    roas: number;
+    cac: number;
+    shareBiaya: number;
+  }[];
+  storeLeaderboard: {
+    storeId: string;
+    storeName: string;
+    kanal: KanalKey;
+    status: string;
+    biayaIklan: number;
+    omzetIklan: number;
+    roas: number;
+    cacIklan: number;
+    variantOmzet: number;
+    variantBiaya: number;
+    variantPesanan: number;
+    variantCac: number;
+  }[];
+}
+
+export function getMarketplaceAnalytics(
+  dataset: ZymunoDataset,
+  month: string,
+  scope: MpFilterScope,
+  basis: DataBasis
+): MpSummaryResult {
+  const days = getDaysInMonth(month);
+  const storeMeta = dataset.stores.find((s) => s.id === scope);
+  const isStoreScope = Boolean(storeMeta);
+
+  // Store-level aggregation (always available Jan-Dec!)
+  const storeAggMap = new Map<
+    string,
+    {
+      biayaIklan: number;
+      omzetIklan: number;
+      variantOmzet: number;
+      variantBiaya: number;
+      variantPesanan: number;
+    }
+  >();
+  for (const s of dataset.stores) {
+    storeAggMap.set(s.id, {
+      biayaIklan: 0,
+      omzetIklan: 0,
+      variantOmzet: 0,
+      variantBiaya: 0,
+      variantPesanan: 0,
+    });
+  }
+
+  const adSpendByType: Record<string, number> = {};
+  const adOmzetByType: Record<string, number> = {};
+
+  const storeByDate = new Map<
+    string,
+    { biayaIklan: number; omzetIklan: number; pesanan: number; varOmzet: number }
+  >();
+
+  for (const sd of dataset.storeDaily) {
+    if (sd.month !== month) continue;
+
+    // Update global store leaderboard regardless of single store filter (or filtered by kanal)
+    const sa = storeAggMap.get(sd.storeId);
+    if (sa) {
+      sa.biayaIklan += sd.biayaIklanTotal;
+      sa.omzetIklan += sd.omzetIklanTotal;
+      if (sd.variants?.total) {
+        sa.variantOmzet += sd.variants.total.omzet;
+        sa.variantBiaya += sd.variants.total.biaya;
+        sa.variantPesanan += sd.variants.total.pesanan;
+      }
+    }
+
+    const matchesScope =
+      scope === 'semua' ||
+      scope === sd.kanal ||
+      scope === sd.storeId;
+    if (!matchesScope) continue;
+
+    for (const [k, v] of Object.entries(sd.adsBiaya)) {
+      adSpendByType[k] = (adSpendByType[k] || 0) + v;
+    }
+    for (const [k, v] of Object.entries(sd.adsOmzet)) {
+      adOmzetByType[k] = (adOmzetByType[k] || 0) + v;
+    }
+
+    const prev = storeByDate.get(sd.date) || {
+      biayaIklan: 0,
+      omzetIklan: 0,
+      pesanan: 0,
+      varOmzet: 0,
+    };
+    prev.biayaIklan += sd.biayaIklanTotal;
+    prev.omzetIklan += sd.omzetIklanTotal;
+    prev.pesanan += sd.variants?.total.pesanan ?? 0;
+    prev.varOmzet += sd.variants?.total.omzet ?? 0;
+    storeByDate.set(sd.date, prev);
+  }
+
+  let omzetBersih = 0;
+  let omzetKotor = 0;
+  let biayaTotal = 0;
+  let biayaIklan = 0;
+  let biayaPlatform = 0;
+  let biayaNonIklan = 0;
+  let closing = 0;
+  let botol = 0;
+  let returPaket = 0;
+  let returBotol = 0;
+  let returValue = 0;
+  let hasRealtimeSummary = false;
+  const activeDates = new Set<string>();
+
+  const dailyMap = new Map<
+    number,
+    MpSummaryResult['dailySeries'][number]
+  >();
+  for (let d = 1; d <= days; d++) {
+    const date = `${month}-${String(d).padStart(2, '0')}`;
+    dailyMap.set(d, {
+      date,
+      day: d,
+      label: String(d).padStart(2, '0'),
+      omzetBersih: 0,
+      omzetKotor: 0,
+      omzetSelected: 0,
+      biaya: 0,
+      biayaIklan: 0,
+      biayaPlatform: 0,
+      returValue: 0,
+      closing: 0,
+      cac: 0,
+    });
+  }
+
+  if (!isStoreScope) {
+    const kKey = scope === 'shopee' ? 'shopee' : scope === 'lazada' ? 'lazada' : 'total';
+    for (const r of dataset.marketplaceDaily) {
+      if (r.month !== month) continue;
+      const d = Number(r.date.slice(8, 10));
+      const row = dailyMap.get(d);
+      if (!row) continue;
+
+      const b = r.bersih?.[kKey];
+      const k = r.kotor?.[kKey];
+      const ret = r.kotor?.retur?.[kKey];
+      const bOmz = b?.omzet ?? 0;
+      const kOmz = k?.omzet ?? 0;
+      const bi = b?.biaya ?? k?.biaya ?? 0;
+      const rVal = ret?.value ?? Math.max(0, kOmz - bOmz);
+
+      if (bOmz > 0 || kOmz > 0 || bi > 0) {
+        hasRealtimeSummary = true;
+        activeDates.add(r.date);
+      }
+
+      omzetBersih += bOmz;
+      omzetKotor += kOmz;
+      biayaTotal += bi;
+      biayaIklan += b?.iklan ?? k?.iklan ?? 0;
+      biayaPlatform += b?.platform ?? k?.platform ?? 0;
+      biayaNonIklan += b?.nonIklan ?? k?.nonIklan ?? 0;
+      closing += basis === 'bersih' ? (b?.closing ?? 0) : (k?.closing ?? 0);
+      botol += basis === 'bersih' ? (b?.botol ?? 0) : (k?.botol ?? 0);
+      returPaket += ret?.paket ?? 0;
+      returBotol += ret?.botol ?? 0;
+      returValue += rVal;
+
+      row.omzetBersih = bOmz;
+      row.omzetKotor = kOmz;
+      row.omzetSelected = basis === 'bersih' ? bOmz : kOmz;
+      row.biaya = bi;
+      row.biayaIklan = b?.iklan ?? k?.iklan ?? 0;
+      row.biayaPlatform = b?.platform ?? k?.platform ?? 0;
+      row.returValue = rVal;
+      row.closing = basis === 'bersih' ? (b?.closing ?? 0) : (k?.closing ?? 0);
+      row.cac = safeDiv(bi, row.omzetSelected);
+    }
+  }
+
+  // Fallback / Store-scope metrics using storeByDate when Jan-Jun OR specific store selected
+  if (isStoreScope || !hasRealtimeSummary) {
+    for (let d = 1; d <= days; d++) {
+      const row = dailyMap.get(d)!;
+      const sDay = storeByDate.get(row.date);
+      if (!sDay) continue;
+      if (sDay.biayaIklan > 0 || sDay.omzetIklan > 0 || sDay.varOmzet > 0) {
+        activeDates.add(row.date);
+      }
+      const omz = sDay.varOmzet > 0 ? sDay.varOmzet : sDay.omzetIklan;
+      row.omzetBersih = omz;
+      row.omzetKotor = omz;
+      row.omzetSelected = omz;
+      row.biaya = sDay.biayaIklan;
+      row.biayaIklan = sDay.biayaIklan;
+      row.closing = sDay.pesanan;
+      row.cac = safeDiv(sDay.biayaIklan, omz);
+
+      omzetBersih += omz;
+      omzetKotor += omz;
+      biayaTotal += sDay.biayaIklan;
+      biayaIklan += sDay.biayaIklan;
+      closing += sDay.pesanan;
+    }
+  }
+
+  const adSpendTotal = Object.values(adSpendByType).reduce((a, b) => a + b, 0);
+  const adOmzetTotal = Object.values(adOmzetByType).reduce((a, b) => a + b, 0);
+  // If RTB/RTM didn't split biayaIklan (Sep/Aug/Jul), populate display adSpendTotal from stores!
+  if (biayaIklan === 0 && adSpendTotal > 0) {
+    biayaIklan = adSpendTotal;
+  }
+
+  const adChannels = Object.keys({ ...adSpendByType, ...adOmzetByType })
+    .map((key) => {
+      const b = adSpendByType[key] || 0;
+      const o = adOmzetByType[key] || 0;
+      return {
+        key,
+        biaya: b,
+        omzet: o,
+        roas: safeDiv(o, b),
+        cac: safeDiv(b, o),
+        shareBiaya: safeDiv(b, adSpendTotal),
+      };
+    })
+    .filter((x) => Math.abs(x.biaya) > 0 || x.omzet > 0)
+    .sort((a, b) => b.omzet + b.biaya - (a.omzet + a.biaya));
+
+  const storeLeaderboard = dataset.stores.map((s) => {
+    const agg = storeAggMap.get(s.id)!;
+    return {
+      storeId: s.id,
+      storeName: s.name,
+      kanal: s.kanal,
+      status: s.status,
+      biayaIklan: agg.biayaIklan,
+      omzetIklan: agg.omzetIklan,
+      roas: safeDiv(agg.omzetIklan, agg.biayaIklan),
+      cacIklan: safeDiv(agg.biayaIklan, agg.omzetIklan),
+      variantOmzet: agg.variantOmzet,
+      variantBiaya: agg.variantBiaya,
+      variantPesanan: agg.variantPesanan,
+      variantCac: safeDiv(agg.variantBiaya, agg.variantOmzet),
+    };
+  });
+
+  const omzetSelected = basis === 'bersih' ? omzetBersih : omzetKotor;
+
+  return {
+    month,
+    scope,
+    isStoreScope,
+    hasRealtimeSummary,
+    activeDays: activeDates.size,
+    daysInMonth: days,
+    omzetBersih,
+    omzetKotor,
+    omzetSelected,
+    biayaTotal,
+    biayaIklan,
+    biayaPlatform,
+    biayaNonIklan,
+    closing,
+    botol,
+    cac: safeDiv(biayaTotal, omzetSelected),
+    roas: safeDiv(omzetSelected, biayaTotal),
+    returPaket,
+    returBotol,
+    returValue,
+    returPct: safeDiv(returValue, omzetKotor),
+    adSpendTotal,
+    adOmzetTotal,
+    adRoas: safeDiv(adOmzetTotal, adSpendTotal),
+    adCac: safeDiv(adSpendTotal, adOmzetTotal),
+    dailySeries: Array.from(dailyMap.values()),
+    adChannels,
+    storeLeaderboard,
+  };
+}
+
+// Variant Analytics
+export type VariantEntityScope = 'semua' | 'marketplace' | 'akuisisi' | 'crm';
+
+export interface VariantBreakdownRow {
+  variant: VariantKey;
+  biaya: number;
+  omzetBersih: number;
+  omzetKotor: number;
+  omzetSelected: number;
+  cac: number;
+  roas: number;
+  closingOrPesanan: number;
+  botol: number;
+  kontribusiOmzetPct: number;
+  kontribusiBiayaPct: number;
+}
+
+export function getVariantAnalytics(
+  dataset: ZymunoDataset,
+  month: string,
+  entityScope: VariantEntityScope,
+  basis: DataBasis,
+  storeFilter: string = 'semua'
+): {
+  rows: VariantBreakdownRow[];
+  totals: {
+    biaya: number;
+    omzetSelected: number;
+    omzetBersih: number;
+    omzetKotor: number;
+    cac: number;
+    closingOrPesanan: number;
+    botol: number;
+  };
+  monthlyTrend: {
+    month: string;
+    essentialOmzet: number;
+    forMenOmzet: number;
+    forFemmeOmzet: number;
+    essentialBiaya: number;
+    forMenBiaya: number;
+    forFemmeBiaya: number;
+    essentialCac: number;
+    forMenCac: number;
+    forFemmeCac: number;
+  }[];
+} {
+  const variants: VariantKey[] = ['essential', 'forMen', 'forFemme'];
+
+  const aggregateForMonth = (m: string) => {
+    const acc: Record<
+      VariantKey,
+      { biaya: number; omzetBersih: number; omzetKotor: number; closing: number; botol: number }
+    > = {
+      essential: { biaya: 0, omzetBersih: 0, omzetKotor: 0, closing: 0, botol: 0 },
+      forMen: { biaya: 0, omzetBersih: 0, omzetKotor: 0, closing: 0, botol: 0 },
+      forFemme: { biaya: 0, omzetBersih: 0, omzetKotor: 0, closing: 0, botol: 0 },
+    };
+
+    if (entityScope === 'semua' || entityScope === 'marketplace') {
+      for (const sd of dataset.storeDaily) {
+        if (sd.month !== m || !sd.variants) continue;
+        if (
+          storeFilter !== 'semua' &&
+          storeFilter !== sd.kanal &&
+          storeFilter !== sd.storeId
+        ) {
+          continue;
+        }
+        for (const v of variants) {
+          const sv = sd.variants[v];
+          if (!sv) continue;
+          acc[v].biaya += sv.biaya;
+          acc[v].omzetBersih += sv.omzet;
+          acc[v].omzetKotor += sv.omzet;
+          acc[v].closing += sv.pesanan;
+          acc[v].botol += sv.pesanan;
+        }
+      }
+    }
+
+    if (entityScope === 'semua' || entityScope === 'akuisisi') {
+      for (const ak of dataset.akuisisiDaily) {
+        if (ak.month !== m) continue;
+        acc[ak.variant].biaya += ak.totalBiaya;
+        acc[ak.variant].omzetBersih += ak.omsetBersih;
+        acc[ak.variant].omzetKotor += ak.omsetKotor;
+        acc[ak.variant].closing += ak.closing;
+        acc[ak.variant].botol += ak.botol;
+      }
+    }
+
+    if (entityScope === 'semua' || entityScope === 'crm') {
+      for (const cr of dataset.crmDaily) {
+        if (cr.month !== m) continue;
+        acc[cr.variant].biaya += cr.biayaMarketing;
+        acc[cr.variant].omzetBersih += cr.omzet;
+        acc[cr.variant].omzetKotor += cr.omzet;
+        acc[cr.variant].closing += cr.closing;
+        acc[cr.variant].botol += cr.botol;
+      }
+    }
+
+    return acc;
+  };
+
+  const cur = aggregateForMonth(month);
+  const sumOmzetSel = variants.reduce(
+    (s, v) => s + (basis === 'bersih' ? cur[v].omzetBersih : cur[v].omzetKotor),
+    0
+  );
+  const sumBiaya = variants.reduce((s, v) => s + cur[v].biaya, 0);
+  const sumBersih = variants.reduce((s, v) => s + cur[v].omzetBersih, 0);
+  const sumKotor = variants.reduce((s, v) => s + cur[v].omzetKotor, 0);
+  const sumClosing = variants.reduce((s, v) => s + cur[v].closing, 0);
+  const sumBotol = variants.reduce((s, v) => s + cur[v].botol, 0);
+
+  const rows: VariantBreakdownRow[] = variants.map((v) => {
+    const item = cur[v];
+    const omz = basis === 'bersih' ? item.omzetBersih : item.omzetKotor;
+    return {
+      variant: v,
+      biaya: item.biaya,
+      omzetBersih: item.omzetBersih,
+      omzetKotor: item.omzetKotor,
+      omzetSelected: omz,
+      cac: safeDiv(item.biaya, omz),
+      roas: safeDiv(omz, item.biaya),
+      closingOrPesanan: item.closing,
+      botol: item.botol,
+      kontribusiOmzetPct: safeDiv(omz, sumOmzetSel),
+      kontribusiBiayaPct: safeDiv(item.biaya, sumBiaya),
+    };
+  });
+
+  const monthlyTrend = ALL_MONTHS_2026.map((m) => {
+    const agg = aggregateForMonth(m);
+    const eo = basis === 'bersih' ? agg.essential.omzetBersih : agg.essential.omzetKotor;
+    const mo = basis === 'bersih' ? agg.forMen.omzetBersih : agg.forMen.omzetKotor;
+    const fo = basis === 'bersih' ? agg.forFemme.omzetBersih : agg.forFemme.omzetKotor;
+    return {
+      month: m,
+      essentialOmzet: eo,
+      forMenOmzet: mo,
+      forFemmeOmzet: fo,
+      essentialBiaya: agg.essential.biaya,
+      forMenBiaya: agg.forMen.biaya,
+      forFemmeBiaya: agg.forFemme.biaya,
+      essentialCac: safeDiv(agg.essential.biaya, eo),
+      forMenCac: safeDiv(agg.forMen.biaya, mo),
+      forFemmeCac: safeDiv(agg.forFemme.biaya, fo),
+    };
+  });
+
+  return {
+    rows,
+    totals: {
+      biaya: sumBiaya,
+      omzetSelected: sumOmzetSel,
+      omzetBersih: sumBersih,
+      omzetKotor: sumKotor,
+      cac: safeDiv(sumBiaya, sumOmzetSel),
+      closingOrPesanan: sumClosing,
+      botol: sumBotol,
+    },
+    monthlyTrend,
+  };
+}
+
+// Akuisisi Analytics
+export function getAkuisisiAnalytics(
+  dataset: ZymunoDataset,
+  month: string,
+  variantFilter: 'semua' | VariantKey,
+  basis: DataBasis
+) {
+  const days = getDaysInMonth(month);
+  const dailyMap = new Map<
+    number,
+    {
+      date: string;
+      day: number;
+      label: string;
+      biayaIklan: number;
+      biayaNonIklan: number;
+      totalBiaya: number;
+      omsetKotor: number;
+      omsetBersih: number;
+      omzetSelected: number;
+      leadCs: number;
+      closing: number;
+      botol: number;
+      paketRetur: number;
+      botolRetur: number;
+      cac: number;
+    }
+  >();
+
+  for (let d = 1; d <= days; d++) {
+    const date = `${month}-${String(d).padStart(2, '0')}`;
+    dailyMap.set(d, {
+      date,
+      day: d,
+      label: String(d).padStart(2, '0'),
+      biayaIklan: 0,
+      biayaNonIklan: 0,
+      totalBiaya: 0,
+      omsetKotor: 0,
+      omsetBersih: 0,
+      omzetSelected: 0,
+      leadCs: 0,
+      closing: 0,
+      botol: 0,
+      paketRetur: 0,
+      botolRetur: 0,
+      cac: 0,
+    });
+  }
+
+  const byVariant: Record<
+    VariantKey,
+    { biaya: number; omsetKotor: number; omsetBersih: number; leadCs: number; closing: number; botol: number; paketRetur: number }
+  > = {
+    essential: { biaya: 0, omsetKotor: 0, omsetBersih: 0, leadCs: 0, closing: 0, botol: 0, paketRetur: 0 },
+    forMen: { biaya: 0, omsetKotor: 0, omsetBersih: 0, leadCs: 0, closing: 0, botol: 0, paketRetur: 0 },
+    forFemme: { biaya: 0, omsetKotor: 0, omsetBersih: 0, leadCs: 0, closing: 0, botol: 0, paketRetur: 0 },
+  };
+
+  let biayaIklan = 0;
+  let biayaNonIklan = 0;
+  let totalBiaya = 0;
+  let omsetKotor = 0;
+  let omsetBersih = 0;
+  let leadCs = 0;
+  let closing = 0;
+  let botol = 0;
+  let paketRetur = 0;
+  let botolRetur = 0;
+  const activeDates = new Set<string>();
+
+  for (const r of dataset.akuisisiDaily) {
+    if (r.month !== month) continue;
+
+    // Collect variant totals for all variants regardless of single-variant filter
+    byVariant[r.variant].biaya += r.totalBiaya;
+    byVariant[r.variant].omsetKotor += r.omsetKotor;
+    byVariant[r.variant].omsetBersih += r.omsetBersih;
+    byVariant[r.variant].leadCs += r.leadCs;
+    byVariant[r.variant].closing += r.closing;
+    byVariant[r.variant].botol += r.botol;
+    byVariant[r.variant].paketRetur += r.paketRetur;
+
+    if (variantFilter !== 'semua' && r.variant !== variantFilter) continue;
+
+    if (r.totalBiaya > 0 || r.omsetKotor > 0 || r.leadCs > 0) {
+      activeDates.add(r.date);
+    }
+
+    biayaIklan += r.biayaIklan;
+    biayaNonIklan += r.biayaNonIklan;
+    totalBiaya += r.totalBiaya;
+    omsetKotor += r.omsetKotor;
+    omsetBersih += r.omsetBersih;
+    leadCs += r.leadCs;
+    closing += r.closing;
+    botol += r.botol;
+    paketRetur += r.paketRetur;
+    botolRetur += r.botolRetur;
+
+    const d = Number(r.date.slice(8, 10));
+    const row = dailyMap.get(d);
+    if (row) {
+      row.biayaIklan += r.biayaIklan;
+      row.biayaNonIklan += r.biayaNonIklan;
+      row.totalBiaya += r.totalBiaya;
+      row.omsetKotor += r.omsetKotor;
+      row.omsetBersih += r.omsetBersih;
+      row.omzetSelected += basis === 'bersih' ? r.omsetBersih : r.omsetKotor;
+      row.leadCs += r.leadCs;
+      row.closing += r.closing;
+      row.botol += r.botol;
+      row.paketRetur += r.paketRetur;
+      row.botolRetur += r.botolRetur;
+    }
+  }
+
+  const dailySeries = Array.from(dailyMap.values()).map((d) => ({
+    ...d,
+    cac: safeDiv(d.totalBiaya, d.omzetSelected),
+  }));
+
+  const omzetSelected = basis === 'bersih' ? omsetBersih : omsetKotor;
+
+  return {
+    month,
+    activeDays: activeDates.size,
+    daysInMonth: days,
+    biayaIklan,
+    biayaNonIklan,
+    totalBiaya,
+    omsetKotor,
+    omsetBersih,
+    omzetSelected,
+    cac: safeDiv(totalBiaya, omzetSelected),
+    cacKotor: safeDiv(totalBiaya, omsetKotor),
+    cacBersih: safeDiv(totalBiaya, omsetBersih),
+    roas: safeDiv(omzetSelected, totalBiaya),
+    biayaPerKontak: safeDiv(totalBiaya, leadCs),
+    leadCs,
+    closing,
+    botol,
+    closingRate: safeDiv(closing, leadCs),
+    upSell: safeDiv(botol, closing),
+    paketRetur,
+    botolRetur,
+    returPct: safeDiv(paketRetur, closing),
+    dailySeries,
+    byVariant,
+  };
+}
+
+// CRM Analytics
+export function getCrmAnalytics(
+  dataset: ZymunoDataset,
+  month: string,
+  variantFilter: 'semua' | VariantKey
+) {
+  const days = getDaysInMonth(month);
+  const dailyMap = new Map<
+    number,
+    {
+      date: string;
+      day: number;
+      label: string;
+      closing: number;
+      botol: number;
+      omzet: number;
+      biayaMarketing: number;
+      omzetAcqCrm: number;
+      cac: number;
+    }
+  >();
+
+  for (let d = 1; d <= days; d++) {
+    const date = `${month}-${String(d).padStart(2, '0')}`;
+    dailyMap.set(d, {
+      date,
+      day: d,
+      label: String(d).padStart(2, '0'),
+      closing: 0,
+      botol: 0,
+      omzet: 0,
+      biayaMarketing: 0,
+      omzetAcqCrm: 0,
+      cac: 0,
+    });
+  }
+
+  const byVariant: Record<
+    VariantKey,
+    { closing: number; botol: number; omzet: number; biayaMarketing: number; omzetAcqCrm: number }
+  > = {
+    essential: { closing: 0, botol: 0, omzet: 0, biayaMarketing: 0, omzetAcqCrm: 0 },
+    forMen: { closing: 0, botol: 0, omzet: 0, biayaMarketing: 0, omzetAcqCrm: 0 },
+    forFemme: { closing: 0, botol: 0, omzet: 0, biayaMarketing: 0, omzetAcqCrm: 0 },
+  };
+
+  let closing = 0;
+  let botol = 0;
+  let omzet = 0;
+  let biayaMarketing = 0;
+  let omzetAcqCrm = 0;
+  const activeDates = new Set<string>();
+
+  // Get Akuisisi cost for blended %CAC Acq + CRM
+  let acqBiaya = 0;
+  let acqOmzetKotor = 0;
+  for (const a of dataset.akuisisiDaily) {
+    if (a.month !== month) continue;
+    if (variantFilter !== 'semua' && a.variant !== variantFilter) continue;
+    acqBiaya += a.totalBiaya;
+    acqOmzetKotor += a.omsetKotor;
+  }
+
+  for (const r of dataset.crmDaily) {
+    if (r.month !== month) continue;
+    byVariant[r.variant].closing += r.closing;
+    byVariant[r.variant].botol += r.botol;
+    byVariant[r.variant].omzet += r.omzet;
+    byVariant[r.variant].biayaMarketing += r.biayaMarketing;
+    byVariant[r.variant].omzetAcqCrm += r.omzetAcqCrm;
+
+    if (variantFilter !== 'semua' && r.variant !== variantFilter) continue;
+    if (r.omzet > 0 || r.biayaMarketing > 0) activeDates.add(r.date);
+
+    closing += r.closing;
+    botol += r.botol;
+    omzet += r.omzet;
+    biayaMarketing += r.biayaMarketing;
+    omzetAcqCrm += r.omzetAcqCrm > 0 ? r.omzetAcqCrm : r.omzet;
+
+    const d = Number(r.date.slice(8, 10));
+    const row = dailyMap.get(d);
+    if (row) {
+      row.closing += r.closing;
+      row.botol += r.botol;
+      row.omzet += r.omzet;
+      row.biayaMarketing += r.biayaMarketing;
+      row.omzetAcqCrm += r.omzetAcqCrm;
+    }
+  }
+
+  const combinedAcqCrmOmzet = omzet + acqOmzetKotor;
+  const dailySeries = Array.from(dailyMap.values()).map((d) => ({
+    ...d,
+    cac: safeDiv(d.biayaMarketing, d.omzet),
+  }));
+
+  return {
+    month,
+    activeDays: activeDates.size,
+    daysInMonth: days,
+    closing,
+    botol,
+    upSell: safeDiv(botol, closing),
+    omzet,
+    biayaMarketing,
+    cacCrm: safeDiv(biayaMarketing, omzet),
+    roasCrm: safeDiv(omzet, biayaMarketing),
+    kontribusiTerhadapAcqCrm: safeDiv(omzet, combinedAcqCrmOmzet),
+    omzetAcqCrm: combinedAcqCrmOmzet,
+    blendedCacAcqCrm: safeDiv(acqBiaya + biayaMarketing, combinedAcqCrmOmzet),
+    dailySeries,
+    byVariant,
+  };
+}
+
+// Estimasi Engine
+export interface EntityEstimationRow {
+  entity: 'Marketplace' | 'Akuisisi' | 'CRM' | 'Total Gabungan';
+  elapsedDays: number;
+  daysInMonth: number;
+  todayDay: number;
+  mtdBiayaIklan: number;
+  mtdBiayaPlatform: number;
+  mtdBiayaNonIklan: number;
+  mtdTotalBiaya: number;
+  mtdOmzetBersih: number;
+  mtdOmzetKotor: number;
+  mtdClosing: number;
+  avgHarianBiayaIklan: number;
+  avgHarianBiayaPlatform: number;
+  avgHarianTotalBiaya: number;
+  avgHarianOmzetBersih: number;
+  avgHarianOmzetKotor: number;
+  avgHarianClosing: number;
+  estFullBiayaIklan: number;
+  estFullBiayaPlatform: number;
+  estFullTotalBiaya: number;
+  estFullOmzetBersih: number;
+  estFullOmzetKotor: number;
+  estFullClosing: number;
+  estSheetH1BiayaIklan: number;
+  estSheetH1OmzetBersih: number;
+  cacEst: number;
+  kontribusiOmzetBersih: number;
+  kontribusiBiaya: number;
+}
+
+export function getEntityEstimations(
+  dataset: ZymunoDataset,
+  month: string,
+  basis: DataBasis,
+  customElapsedDays?: number
+): EntityEstimationRow[] {
+  const summary = getOverviewMonthSummary(dataset, month, basis);
+  const daysInMonth = summary.daysInMonth;
+  const elapsed =
+    customElapsedDays && customElapsedDays > 0
+      ? customElapsedDays
+      : Math.max(1, summary.activeDays);
+  const todayDay =
+    month === dataset.metadata.currentMonth
+      ? dataset.metadata.todayDayDec
+      : elapsed;
+
+  const totalBersih = summary.total.omzetBersih;
+  const totalBiaya = summary.total.biaya;
+
+  const build = (
+    name: EntityEstimationRow['entity'],
+    e: EntityMetrics
+  ): EntityEstimationRow => {
+    const avgIklan = safeDiv(e.biayaIklan, elapsed);
+    const avgPlat = safeDiv(e.biayaPlatform, elapsed);
+    const avgBiaya = safeDiv(e.biaya, elapsed);
+    const avgBersih = safeDiv(e.omzetBersih, elapsed);
+    const avgKotor = safeDiv(e.omzetKotor, elapsed);
+    const avgClosing = safeDiv(e.closing, elapsed);
+
+    const estBiaya = avgBiaya * daysInMonth;
+    const estBersih = avgBersih * daysInMonth;
+    const estKotor = avgKotor * daysInMonth;
+
+    return {
+      entity: name,
+      elapsedDays: elapsed,
+      daysInMonth,
+      todayDay,
+      mtdBiayaIklan: e.biayaIklan,
+      mtdBiayaPlatform: e.biayaPlatform,
+      mtdBiayaNonIklan: e.biayaNonIklan,
+      mtdTotalBiaya: e.biaya,
+      mtdOmzetBersih: e.omzetBersih,
+      mtdOmzetKotor: e.omzetKotor,
+      mtdClosing: e.closing,
+      avgHarianBiayaIklan: avgIklan,
+      avgHarianBiayaPlatform: avgPlat,
+      avgHarianTotalBiaya: avgBiaya,
+      avgHarianOmzetBersih: avgBersih,
+      avgHarianOmzetKotor: avgKotor,
+      avgHarianClosing: avgClosing,
+      estFullBiayaIklan: avgIklan * daysInMonth,
+      estFullBiayaPlatform: avgPlat * daysInMonth,
+      estFullTotalBiaya: estBiaya,
+      estFullOmzetBersih: estBersih,
+      estFullOmzetKotor: estKotor,
+      estFullClosing: avgClosing * daysInMonth,
+      estSheetH1BiayaIklan: avgIklan * todayDay,
+      estSheetH1OmzetBersih: avgBersih * todayDay,
+      cacEst: safeDiv(estBiaya, basis === 'bersih' ? estBersih : estKotor),
+      kontribusiOmzetBersih: safeDiv(e.omzetBersih, totalBersih),
+      kontribusiBiaya: safeDiv(e.biaya, totalBiaya),
+    };
+  };
+
+  return [
+    build('Marketplace', summary.marketplace),
+    build('Akuisisi', summary.akuisisi),
+    build('CRM', summary.crm),
+    build('Total Gabungan', summary.total),
+  ];
+}
+
+// Evaluasi Period-to-Period Comparator Engine
+export function computeEvaluasiPeriod(
+  dataset: ZymunoDataset,
+  start: string,
+  end: string,
+  basis: DataBasis,
+  channel: string // 'semua' | 'marketplace' | 'shopee' | 'lazada' | 'akuisisi' | 'crm' | storeId
+): EvaluasiPeriodSnapshot {
+  const sDate = new Date(start + 'T00:00:00');
+  const eDate = new Date(end + 'T00:00:00');
+  const days =
+    Number.isFinite(sDate.getTime()) && Number.isFinite(eDate.getTime())
+      ? Math.max(1, Math.round((eDate.getTime() - sDate.getTime()) / 86400000) + 1)
+      : 1;
+
+  const isStore = dataset.stores.some((s) => s.id === channel);
+  const availableSet = new Set<string>();
+
+  let biaya = 0;
+  let iklan = 0;
+  let platform = 0;
+  let nonIklan = 0;
+  let omzet = 0;
+  let gross = 0;
+  let retur = 0;
+  let paket = 0;
+  let botol = 0;
+
+  const inRange = (dt: string) => dt >= start && dt <= end;
+
+  if (channel === 'semua' || channel === 'marketplace' || channel === 'shopee' || channel === 'lazada') {
+    const kKey = channel === 'shopee' ? 'shopee' : channel === 'lazada' ? 'lazada' : 'total';
+    for (const r of dataset.marketplaceDaily) {
+      if (!inRange(r.date)) continue;
+      const b = r.bersih?.[kKey];
+      const k = r.kotor?.[kKey];
+      const ret = r.kotor?.retur?.[kKey];
+      const bOmz = b?.omzet ?? 0;
+      const kOmz = k?.omzet ?? 0;
+      const bi = b?.biaya ?? k?.biaya ?? 0;
+      if (bOmz > 0 || kOmz > 0 || bi > 0) availableSet.add(r.date);
+
+      biaya += bi;
+      iklan += b?.iklan ?? k?.iklan ?? 0;
+      platform += b?.platform ?? k?.platform ?? 0;
+      nonIklan += b?.nonIklan ?? k?.nonIklan ?? 0;
+      omzet += basis === 'bersih' ? bOmz : kOmz;
+      gross += kOmz;
+      retur += ret?.value ?? Math.max(0, kOmz - bOmz);
+      paket += basis === 'bersih' ? (b?.closing ?? 0) : (k?.closing ?? 0);
+      botol += basis === 'bersih' ? (b?.botol ?? 0) : (k?.botol ?? 0);
+    }
+  }
+
+  if (isStore) {
+    for (const sd of dataset.storeDaily) {
+      if (sd.storeId !== channel || !inRange(sd.date)) continue;
+      const varOmz = sd.variants?.total.omzet ?? 0;
+      const omz = varOmz > 0 ? varOmz : sd.omzetIklanTotal;
+      if (sd.biayaIklanTotal > 0 || omz > 0) availableSet.add(sd.date);
+      biaya += sd.biayaIklanTotal;
+      iklan += sd.biayaIklanTotal;
+      omzet += omz;
+      gross += omz;
+      paket += sd.variants?.total.pesanan ?? 0;
+      botol += sd.variants?.total.pesanan ?? 0;
+    }
+  }
+
+  if (channel === 'semua' || channel === 'akuisisi') {
+    for (const a of dataset.akuisisiDaily) {
+      if (!inRange(a.date)) continue;
+      if (a.totalBiaya > 0 || a.omsetKotor > 0 || a.omsetBersih > 0) {
+        availableSet.add(a.date);
+      }
+      biaya += a.totalBiaya;
+      iklan += a.biayaIklan;
+      nonIklan += a.biayaNonIklan;
+      omzet += basis === 'bersih' ? a.omsetBersih : a.omsetKotor;
+      gross += a.omsetKotor;
+      retur += Math.max(0, a.omsetKotor - a.omsetBersih);
+      paket += a.closing;
+      botol += a.botol;
+    }
+  }
+
+  if (channel === 'semua' || channel === 'crm') {
+    for (const c of dataset.crmDaily) {
+      if (!inRange(c.date)) continue;
+      if (c.omzet > 0 || c.biayaMarketing > 0) availableSet.add(c.date);
+      biaya += c.biayaMarketing;
+      iklan += c.biayaMarketing;
+      omzet += c.omzet;
+      gross += c.omzet;
+      paket += c.closing;
+      botol += c.botol;
+    }
+  }
+
+  const available = availableSet.size;
+  const warnings: string[] = [];
+  if (available < days) {
+    warnings.push(`Tersedia ${available} dari ${days} hari pada rentang ini.`);
+  }
+
+  return {
+    start,
+    end,
+    days,
+    available,
+    complete: available >= days,
+    provisional: [],
+    missing: [],
+    warnings,
+    metrics: {
+      biaya,
+      iklan,
+      platform,
+      nonIklan,
+      omzet,
+      gross,
+      retur,
+      returPct: safeDiv(retur, gross),
+      cac: safeDiv(biaya, omzet),
+      paket,
+      botol,
+      avgBiaya: safeDiv(biaya, Math.max(1, available)),
+      avgOmzet: safeDiv(omzet, Math.max(1, available)),
+    },
+  };
+}
+
+export function getMoMOverview(
+  dataset: ZymunoDataset,
+  month: string,
+  basis: DataBasis,
+  appleToAppleMtd = false
+) {
+  const current = getOverviewMonthSummary(dataset, month, basis);
+  const prevMonthKey = getPrevMonth(month);
+  if (!prevMonthKey) {
+    return { current, previous: null, deltas: null };
+  }
+  const maxDay =
+    appleToAppleMtd && current.isCurrentPartialMonth
+      ? current.activeDays
+      : undefined;
+  const previous = getOverviewMonthSummary(dataset, prevMonthKey, basis, maxDay);
+
+  return {
+    current,
+    previous,
+    deltas: {
+      omzetSelected: calcDelta(current.total.omzetSelected, previous.total.omzetSelected),
+      omzetBersih: calcDelta(current.total.omzetBersih, previous.total.omzetBersih),
+      omzetKotor: calcDelta(current.total.omzetKotor, previous.total.omzetKotor),
+      biaya: calcDelta(current.total.biaya, previous.total.biaya),
+      cac: calcDelta(current.total.cacSelected, previous.total.cacSelected),
+      closing: calcDelta(current.total.closing, previous.total.closing),
+    },
+  };
+}
