@@ -38,6 +38,7 @@ import {
   getMoMOverview,
   getOverviewDailySeries,
   getOverviewMonthSummary,
+  getVariantAnalytics,
 } from '../utils/analytics';
 import {
   ChartTooltipCard,
@@ -48,6 +49,7 @@ import {
   SectionHeader,
   UnitInfoStrip,
 } from '../components/CommonUI';
+import { VariantEquationCard } from '../components/VariantEquationCard';
 
 interface OverviewViewProps {
   dataset: ZymunoDataset;
@@ -86,6 +88,33 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     () => getDataAnomalies(dataset, month, 'all'),
     [dataset, month]
   );
+
+  const variantCurrent = useMemo(
+    () => getVariantAnalytics(dataset, month, 'semua', basis, 'semua'),
+    [dataset, month, basis]
+  );
+  const variantPrevious = useMemo(
+    () =>
+      previous
+        ? getVariantAnalytics(
+            dataset,
+            previous.month,
+            'semua',
+            basis,
+            'semua',
+            current.isCurrentPartialMonth && appleToApple
+              ? current.activeDays
+              : undefined
+          )
+        : null,
+    [dataset, previous, basis, current.isCurrentPartialMonth, appleToApple, current.activeDays]
+  );
+
+  const prevDescLabel = previous
+    ? current.isCurrentPartialMonth && appleToApple
+      ? `${formatMonthLabel(previous.month).split(' ')[0]} tgl 1–${current.activeDays}`
+      : formatMonthLabel(previous.month)
+    : '';
 
   const multiMonthCards = useMemo(() => {
     const idx = ALL_MONTHS_2026.indexOf(month);
@@ -253,6 +282,18 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         botol={current.total.botol}
         omzetSelected={current.total.omzetSelected}
         activeDays={current.activeDays}
+      />
+
+      {/* Breakdown per Varian Seluruh Entitas */}
+      <VariantEquationCard
+        title={`Breakdown per Varian (Seluruh Entitas) — ${formatMonthLabel(month)}`}
+        subtitle="Rincian Biaya, Omzet, CAC, Closing, dan Botol untuk Essential, For Men, & For Femme lintas MP, Akuisisi, & CRM"
+        rows={variantCurrent.rows}
+        totals={variantCurrent.totals}
+        previous={variantPrevious}
+        prevDescLabel={prevDescLabel}
+        basis={basis}
+        sourceNote="Konsolidasi data varian dari 5 Toko Marketplace + Akuisisi + CRM."
       />
 
       {/* Estimasi Card saat filter bulan berjalan */}

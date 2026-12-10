@@ -31,7 +31,11 @@ import {
   safeDiv,
   VARIANT_LABELS,
 } from '../utils/formatters';
-import { getCrmAnalytics, getDataAnomalies } from '../utils/analytics';
+import {
+  getCrmAnalytics,
+  getDataAnomalies,
+  getVariantAnalytics,
+} from '../utils/analytics';
 import { exportRowsToCsv } from '../utils/xlsxImporter';
 import {
   ChartTooltipCard,
@@ -40,6 +44,7 @@ import {
   SectionHeader,
   UnitInfoStrip,
 } from '../components/CommonUI';
+import { VariantEquationCard } from '../components/VariantEquationCard';
 
 interface CrmViewProps {
   dataset: ZymunoDataset;
@@ -84,6 +89,30 @@ export const CrmView: React.FC<CrmViewProps> = ({ dataset, month }) => {
     () => getDataAnomalies(dataset, month, 'crm'),
     [dataset, month]
   );
+
+  const variantCurrent = useMemo(
+    () => getVariantAnalytics(dataset, month, 'crm', 'bersih', 'semua'),
+    [dataset, month]
+  );
+  const variantPrevious = useMemo(
+    () =>
+      prevKey
+        ? getVariantAnalytics(
+            dataset,
+            prevKey,
+            'crm',
+            'bersih',
+            'semua',
+            isPartialCurrentMonth && sameDateMtd ? current.activeDays : undefined
+          )
+        : null,
+    [dataset, prevKey, isPartialCurrentMonth, sameDateMtd, current.activeDays]
+  );
+  const prevDescLabel = prevKey
+    ? isPartialCurrentMonth && sameDateMtd
+      ? `${formatMonthLabel(prevKey).split(' ')[0]} tgl 1–${current.activeDays}`
+      : formatMonthLabel(prevKey)
+    : '';
 
   const handleExport = () => {
     exportRowsToCsv(
@@ -218,6 +247,21 @@ export const CrmView: React.FC<CrmViewProps> = ({ dataset, month }) => {
         botol={current.botol}
         omzetSelected={current.omzet}
         activeDays={current.activeDays}
+      />
+
+      {/* Breakdown per Varian CRM */}
+      <VariantEquationCard
+        title={`Breakdown per Varian CRM — ${formatMonthLabel(month)}`}
+        subtitle="Biaya Marketing, Omzet CRM, CAC CRM, Closing, dan Botol per varian dari REPORT CRM"
+        rows={variantCurrent.rows}
+        totals={variantCurrent.totals}
+        previous={variantPrevious}
+        prevDescLabel={prevDescLabel}
+        basis="bersih"
+        costLabel="Biaya marketing"
+        omzetLabel="Omzet CRM"
+        cacLabel="CAC CRM"
+        sourceNote="Berdasarkan kolom REPORT CRM per varian."
       />
 
       {/* Blended Acq + CRM Card & Variant Split */}

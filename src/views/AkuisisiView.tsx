@@ -33,7 +33,11 @@ import {
   safeDiv,
   VARIANT_LABELS,
 } from '../utils/formatters';
-import { getAkuisisiAnalytics, getDataAnomalies } from '../utils/analytics';
+import {
+  getAkuisisiAnalytics,
+  getDataAnomalies,
+  getVariantAnalytics,
+} from '../utils/analytics';
 import { exportRowsToCsv } from '../utils/xlsxImporter';
 import {
   ChartTooltipCard,
@@ -42,6 +46,7 @@ import {
   SectionHeader,
   UnitInfoStrip,
 } from '../components/CommonUI';
+import { VariantEquationCard } from '../components/VariantEquationCard';
 
 interface AkuisisiViewProps {
   dataset: ZymunoDataset;
@@ -92,6 +97,30 @@ export const AkuisisiView: React.FC<AkuisisiViewProps> = ({
     () => getDataAnomalies(dataset, month, 'akuisisi'),
     [dataset, month]
   );
+
+  const variantCurrent = useMemo(
+    () => getVariantAnalytics(dataset, month, 'akuisisi', basis, 'semua'),
+    [dataset, month, basis]
+  );
+  const variantPrevious = useMemo(
+    () =>
+      prevKey
+        ? getVariantAnalytics(
+            dataset,
+            prevKey,
+            'akuisisi',
+            basis,
+            'semua',
+            isPartialCurrentMonth && sameDateMtd ? current.activeDays : undefined
+          )
+        : null,
+    [dataset, prevKey, basis, isPartialCurrentMonth, sameDateMtd, current.activeDays]
+  );
+  const prevDescLabel = prevKey
+    ? isPartialCurrentMonth && sameDateMtd
+      ? `${formatMonthLabel(prevKey).split(' ')[0]} tgl 1–${current.activeDays}`
+      : formatMonthLabel(prevKey)
+    : '';
 
   const handleExport = () => {
     exportRowsToCsv(
@@ -246,6 +275,18 @@ export const AkuisisiView: React.FC<AkuisisiViewProps> = ({
         botol={current.botol}
         omzetSelected={current.omzetSelected}
         activeDays={current.activeDays}
+      />
+
+      {/* Breakdown per Varian Akuisisi */}
+      <VariantEquationCard
+        title={`Breakdown per Varian Akuisisi — ${formatMonthLabel(month)}`}
+        subtitle="Biaya Iklan, Omzet, CAC, Closing, dan Botol per varian pada kanal Akuisisi"
+        rows={variantCurrent.rows}
+        totals={variantCurrent.totals}
+        previous={variantPrevious}
+        prevDescLabel={prevDescLabel}
+        basis={basis}
+        sourceNote={`Berdasarkan sheet Akuisisi (omzet ${basis === 'bersih' ? 'Est. Omset Real' : 'kotor'}).`}
       />
 
       {/* Funnel Strip + Variant Split */}
