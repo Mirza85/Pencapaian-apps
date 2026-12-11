@@ -47,6 +47,7 @@ interface EvaluasiViewProps {
   onUpdateStatus: (id: string, status: string) => void;
   onDeleteEvaluasi: (id: string) => void;
   activeUser: string;
+  appsScriptConnected?: boolean;
 }
 
 export const EvaluasiView: React.FC<EvaluasiViewProps> = ({
@@ -56,6 +57,7 @@ export const EvaluasiView: React.FC<EvaluasiViewProps> = ({
   onUpdateStatus,
   onDeleteEvaluasi,
   activeUser,
+  appsScriptConnected = false,
 }) => {
   const [basis, setBasis] = useState<DataBasis>('bersih');
   const [channel, setChannel] = useState<string>('shopee');
@@ -617,8 +619,10 @@ export const EvaluasiView: React.FC<EvaluasiViewProps> = ({
                 Riwayat Catatan Evaluasi ({evaluasiList.length})
               </h3>
             </div>
-            <span className="text-[11px] text-slate-400">
-              Tersimpan lokal & siap ekspor ke sheet Evaluasi
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+              {appsScriptConnected
+                ? 'Sync 2-Arah: Google Sheet Evaluasi + Lokal'
+                : 'Tersimpan lokal & siap ekspor ke sheet Evaluasi'}
             </span>
           </div>
 

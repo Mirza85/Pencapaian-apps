@@ -25,6 +25,7 @@ import {
 } from '../utils/formatters';
 import {
   getDataAnomalies,
+  getStoreVariantMatrix,
   getVariantAnalytics,
   type VariantEntityScope,
 } from '../utils/analytics';
@@ -92,6 +93,11 @@ export const VarianView: React.FC<VarianViewProps> = ({
 
   const anomalies = useMemo(
     () => getDataAnomalies(dataset, month, 'varian'),
+    [dataset, month]
+  );
+
+  const storeMatrix = useMemo(
+    () => getStoreVariantMatrix(dataset, month),
     [dataset, month]
   );
 
@@ -449,6 +455,76 @@ export const VarianView: React.FC<VarianViewProps> = ({
           </table>
         </div>
       </div>
+
+      {/* Store × Variant Matrix (Komposisi Varian di Tiap Toko & Kontribusi Toko) */}
+      {(entityScope === 'semua' || entityScope === 'marketplace') &&
+      storeMatrix.length > 0 ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Matriks Toko × Varian Marketplace ({formatMonthLabel(month)})
+              </h3>
+              <p className="text-xs text-slate-500">
+                Komposisi varian di masing-masing toko &amp; kontribusi toko terhadap
+                omzet tiap varian
+              </p>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                  <th className="py-2.5 pr-4">Toko</th>
+                  <th className="py-2.5 px-3 text-right">Total Omzet</th>
+                  <th className="py-2.5 px-3 text-right">Essential (Omzet • CAC)</th>
+                  <th className="py-2.5 px-3 text-right">For Men (Omzet • CAC)</th>
+                  <th className="py-2.5 px-3 text-right">For Femme (Omzet • CAC)</th>
+                  <th className="py-2.5 pl-3 text-right">Pesanan</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {storeMatrix.map((st) => (
+                  <tr key={st.storeId} className="hover:bg-slate-50">
+                    <td className="py-3 pr-4 font-bold text-slate-900">
+                      {st.storeName}
+                      <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium uppercase text-slate-600">
+                        {st.kanal}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-right font-bold text-slate-900 tabular-nums">
+                      {formatCompactIDR(st.totalOmzet)}
+                      <div className="text-[10px] font-normal text-amber-600">
+                        CAC {formatPct(st.totalCac)}
+                      </div>
+                    </td>
+                    {(['essential', 'forMen', 'forFemme'] as const).map((vk) => {
+                      const c = st.byVariant[vk];
+                      return (
+                        <td
+                          key={vk}
+                          className="py-3 px-3 text-right tabular-nums"
+                        >
+                          <div className="font-semibold text-slate-800">
+                            {formatCompactIDR(c.omzet)}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            {(c.shareInStore * 100).toFixed(0)}% toko • CAC{' '}
+                            {formatPct(c.cac)}
+                          </div>
+                        </td>
+                      );
+                    })}
+                    <td className="py-3 pl-3 text-right font-semibold text-slate-700 tabular-nums">
+                      {formatNumber(st.totalPesanan)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 };

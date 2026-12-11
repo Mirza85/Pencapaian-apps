@@ -11,6 +11,8 @@ import type {
   DataBasis,
   EvaluasiPeriodSnapshot,
   KanalKey,
+  StoreMeta,
+  TinjauanProdukRecord,
   VariantKey,
   ZymunoDataset,
 } from '../types/zymuno';
@@ -1471,4 +1473,680 @@ export function getDataAnomalies(
   }
 
   return results;
+}
+
+/* ============================================================================
+ * 7. IKLAN ANALYTICS (dedicated Ad Spend & Ad Omzet across Marketplace stores)
+ * ============================================================================ */
+
+export interface IklanSummaryResult {
+  month: string;
+  scope: MpFilterScope;
+  daysInMonth: number;
+  activeDays: number;
+  lastSalesDay: number;
+  lastAnyDay: number;
+  totalBiayaIklan: number;
+  totalSubsidi: number;
+  totalOmzetIklan: number;
+  roas: number;
+  acosRatio: number; // biaya / omzet
+  storeVariantOmzet: number;
+  storeVariantBiaya: number;
+  storeVariantPesanan: number;
+  dailySeries: {
+    date: string;
+    day: number;
+    label: string;
+    biayaIklan: number;
+    omzetIklan: number;
+    subsidi: number;
+    roas: number;
+    acosRatio: number;
+  }[];
+  adChannels: {
+    key: string;
+    biaya: number;
+    omzet: number;
+    roas: number;
+    acosRatio: number;
+    shareBiaya: number;
+    shareOmzet: number;
+  }[];
+  storeLeaderboard: {
+    storeId: string;
+    storeName: string;
+    kanal: KanalKey;
+    status: string;
+    biayaIklan: number;
+    omzetIklan: number;
+    subsidi: number;
+    roas: number;
+    acosRatio: number;
+    shareBiaya: number;
+  }[];
+}
+
+export function getIklanAnalytics(
+  dataset: ZymunoDataset,
+  month: string,
+  scope: MpFilterScope,
+  maxDayOfMonth?: number
+): IklanSummaryResult {
+  const days = getDaysInMonth(month);
+  const withinDay = (date: string) =>
+    !maxDayOfMonth || Number(date.slice(8, 10)) <= maxDayOfMonth;
+
+  const storeAgg = new Map<
+    string,
+    { biaya: number; omzet: number; subsidi: number }
+  >();
+  for (const s of dataset.stores) {
+    storeAgg.set(s.id, { biaya: 0, omzet: 0, subsidi: 0 });
+  }
+
+  const adSpendByType: Record<string, number> = {};
+  const adOmzetByType: Record<string, number> = {};
+  const byDate = new Map<
+    string,
+    { biaya: number; omzet: number; subsidi: number }
+  >();
+
+  let totalBiayaIklan = 0;
+  let totalSubsidi = 0;
+  let totalOmzetIklan = 0;
+  let storeVariantOmzet = 0;
+  let storeVariantBiaya = 0;
+  let storeVariantPesanan = 0;
+  let lastSalesDay = 0;
+  let lastAnyDay = 0;
+
+  for (const sd of dataset.storeDaily) {
+    if (sd.month !== month || !withinDay(sd.date)) continue;
+    const sa = storeAgg.get(sd.storeId);
+    if (sa) {
+      sa.biaya += sd.biayaIklanTotal;
+      sa.omzet += sd.omzetIklanTotal;
+      sa.subsidi += sd.adsBiaya.subsidi || 0;
+    }
+
+    const matches =
+      scope === 'semua' || scope === sd.kanal || scope === sd.storeId;
+    if (!matches) continue;
+
+    const d = Number(sd.date.slice(8, 10));
+    if (sd.omzetIklanTotal > 0 && d > lastSalesDay) lastSalesDay = d;
+    if (
+      (sd.omzetIklanTotal > 0 || sd.biayaIklanTotal !== 0) &&
+      d > lastAnyDay
+    ) {
+      lastAnyDay = d;
+    }
+
+    totalBiayaIklan += sd.biayaIklanTotal;
+    totalOmzetIklan += sd.omzetIklanTotal;
+    totalSubsidi += sd.adsBiaya.subsidi || 0;
+
+    if (sd.variants?.total) {
+      storeVariantOmzet += sd.variants.total.omzet;
+      storeVariantBiaya += sd.variants.total.biaya;
+      storeVariantPesanan += sd.variants.total.pesanan;
+    }
+
+    for (const [k, v] of Object.entries(sd.adsBiaya)) {
+      if (k === 'subsidi') continue;
+      adSpendByType[k] = (adSpendByType[k] || 0) + v;
+    }
+    for (const [k, v] of Object.entries(sd.adsOmzet)) {
+      adOmzetByType[k] = (adOmzetByType[k] || 0) + v;
+    }
+
+    const cur = byDate.get(sd.date) || { biaya: 0, omzet: 0, subsidi: 0 };
+    cur.biaya += sd.biayaIklanTotal;
+    cur.omzet += sd.omzetIklanTotal;
+    cur.subsidi += sd.adsBiaya.subsidi || 0;
+    byDate.set(sd.date, cur);
+  }
+
+  const adKeySet = new Set([
+    ...Object.keys(adSpendByType),
+    ...Object.keys(adOmzetByType),
+  ]);
+  const sumPositiveSpend = Array.from(adKeySet).reduce(
+    (s, k) => s + Math.max(0, adSpendByType[k] || 0),
+    0
+  );
+  const sumAdOmzet = Array.from(adKeySet).reduce(
+    (s, k) => s + (adOmzetByType[k] || 0),
+    0
+  );
+
+  const adChannels = Array.from(adKeySet)
+    .map((key) => {
+      const b = adSpendByType[key] || 0;
+      const o = adOmzetByType[key] || 0;
+      return {
+        key,
+        biaya: b,
+        omzet: o,
+        roas: safeDiv(o, b),
+        acosRatio: safeDiv(b, o),
+        shareBiaya: safeDiv(b, sumPositiveSpend || totalBiayaIklan),
+        shareOmzet: safeDiv(o, sumAdOmzet),
+      };
+    })
+    .filter((c) => c.biaya !== 0 || c.omzet !== 0)
+    .sort((a, b) => b.biaya - a.biaya);
+
+  const allStoreSpend = Array.from(storeAgg.values()).reduce(
+    (s, v) => s + Math.max(0, v.biaya),
+    0
+  );
+  const storeLeaderboard = dataset.stores
+    .filter((s) => scope === 'semua' || scope === s.kanal || scope === s.id)
+    .map((s) => {
+      const agg = storeAgg.get(s.id) || { biaya: 0, omzet: 0, subsidi: 0 };
+      return {
+        storeId: s.id,
+        storeName: s.name,
+        kanal: s.kanal,
+        status: s.status,
+        biayaIklan: agg.biaya,
+        omzetIklan: agg.omzet,
+        subsidi: agg.subsidi,
+        roas: safeDiv(agg.omzet, agg.biaya),
+        acosRatio: safeDiv(agg.biaya, agg.omzet),
+        shareBiaya: safeDiv(agg.biaya, allStoreSpend),
+      };
+    })
+    .sort((a, b) => b.biayaIklan - a.biayaIklan);
+
+  const dailySeries = Array.from(byDate.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, v]) => ({
+      date,
+      day: Number(date.slice(8, 10)),
+      label: date.slice(8, 10),
+      biayaIklan: v.biaya,
+      omzetIklan: v.omzet,
+      subsidi: v.subsidi,
+      roas: safeDiv(v.omzet, v.biaya),
+      acosRatio: safeDiv(v.biaya, v.omzet),
+    }));
+
+  return {
+    month,
+    scope,
+    daysInMonth: days,
+    activeDays: lastSalesDay || lastAnyDay || dailySeries.length,
+    lastSalesDay,
+    lastAnyDay,
+    totalBiayaIklan,
+    totalSubsidi,
+    totalOmzetIklan,
+    roas: safeDiv(totalOmzetIklan, totalBiayaIklan),
+    acosRatio: safeDiv(totalBiayaIklan, totalOmzetIklan),
+    storeVariantOmzet,
+    storeVariantBiaya,
+    storeVariantPesanan,
+    dailySeries,
+    adChannels,
+    storeLeaderboard,
+  };
+}
+
+/* ============================================================================
+ * 8. STORE × VARIANT MATRIX (Parity with Apps Script code.gs)
+ * ============================================================================ */
+
+export interface StoreVariantCell {
+  biaya: number;
+  omzet: number;
+  pesanan: number;
+  cac: number;
+  shareInStore: number;
+  shareInVariant: number;
+}
+
+export interface StoreVariantMatrixRow {
+  storeId: string;
+  storeName: string;
+  kanal: KanalKey;
+  status: string;
+  totalBiaya: number;
+  totalOmzet: number;
+  totalPesanan: number;
+  totalCac: number;
+  byVariant: Record<VariantKey, StoreVariantCell>;
+}
+
+export function getStoreVariantMatrix(
+  dataset: ZymunoDataset,
+  month: string,
+  maxDayOfMonth?: number
+): StoreVariantMatrixRow[] {
+  const withinDay = (date: string) =>
+    !maxDayOfMonth || Number(date.slice(8, 10)) <= maxDayOfMonth;
+
+  const map = new Map<
+    string,
+    Record<VariantKey, { biaya: number; omzet: number; pesanan: number }>
+  >();
+  for (const s of dataset.stores) {
+    map.set(s.id, {
+      essential: { biaya: 0, omzet: 0, pesanan: 0 },
+      forMen: { biaya: 0, omzet: 0, pesanan: 0 },
+      forFemme: { biaya: 0, omzet: 0, pesanan: 0 },
+    });
+  }
+
+  for (const sd of dataset.storeDaily) {
+    if (sd.month !== month || !withinDay(sd.date) || !sd.variants) continue;
+    const entry = map.get(sd.storeId);
+    if (!entry) continue;
+    (['essential', 'forMen', 'forFemme'] as VariantKey[]).forEach((vk) => {
+      entry[vk].biaya += sd.variants![vk].biaya;
+      entry[vk].omzet += sd.variants![vk].omzet;
+      entry[vk].pesanan += sd.variants![vk].pesanan;
+    });
+  }
+
+  const variantOmzTotal: Record<VariantKey, number> = {
+    essential: 0,
+    forMen: 0,
+    forFemme: 0,
+  };
+  for (const vMap of map.values()) {
+    variantOmzTotal.essential += vMap.essential.omzet;
+    variantOmzTotal.forMen += vMap.forMen.omzet;
+    variantOmzTotal.forFemme += vMap.forFemme.omzet;
+  }
+
+  return dataset.stores
+    .map((s) => {
+      const entry = map.get(s.id)!;
+      const totalBiaya =
+        entry.essential.biaya + entry.forMen.biaya + entry.forFemme.biaya;
+      const totalOmzet =
+        entry.essential.omzet + entry.forMen.omzet + entry.forFemme.omzet;
+      const totalPesanan =
+        entry.essential.pesanan +
+        entry.forMen.pesanan +
+        entry.forFemme.pesanan;
+
+      const buildCell = (vk: VariantKey): StoreVariantCell => ({
+        biaya: entry[vk].biaya,
+        omzet: entry[vk].omzet,
+        pesanan: entry[vk].pesanan,
+        cac: safeDiv(entry[vk].biaya, entry[vk].omzet),
+        shareInStore: safeDiv(entry[vk].omzet, totalOmzet),
+        shareInVariant: safeDiv(entry[vk].omzet, variantOmzTotal[vk]),
+      });
+
+      return {
+        storeId: s.id,
+        storeName: s.name,
+        kanal: s.kanal,
+        status: s.status,
+        totalBiaya,
+        totalOmzet,
+        totalPesanan,
+        totalCac: safeDiv(totalBiaya, totalOmzet),
+        byVariant: {
+          essential: buildCell('essential'),
+          forMen: buildCell('forMen'),
+          forFemme: buildCell('forFemme'),
+        },
+      };
+    })
+    .filter((r) => r.totalOmzet > 0 || r.totalBiaya > 0 || r.totalPesanan > 0)
+    .sort((a, b) => b.totalOmzet - a.totalOmzet);
+}
+
+/* ============================================================================
+ * 9. TINJAUAN PRODUK ANALYTICS (Trafik vs Pesanan + Marketplace Filters)
+ * ============================================================================ */
+
+export interface TinjauanSummaryResult {
+  month: string;
+  scope: MpFilterScope;
+  daysInMonth: number;
+  activeDays: number;
+  rowCount: number;
+  // Trafik Totals
+  pengunjungProduk: number;
+  halamanDilihat: number;
+  avgProdukDikunjungi: number;
+  melihatTanpaMembeli: number;
+  tingkatTanpaMembeli: number;
+  klikPencarian: number;
+  suka: number;
+  pengunjungKeranjang: number;
+  produkKeranjang: number;
+  tingkatKeranjang: number;
+  viewsPerVisitor: number;
+  // Pesanan Totals
+  pembeliDibuat: number;
+  produkDibuat: number;
+  avgSkuDipesan: number;
+  penjualanDibuat: number;
+  konversiDibuat: number;
+  aovDibuat: number;
+  pembeliSiapDikirim: number;
+  produkSiapDikirim: number;
+  avgSkuSiapDikirim: number;
+  penjualanSiapDikirim: number;
+  konversiSiapDikirim: number;
+  aovSiapDikirim: number;
+  rasioSiapVsDibuat: number;
+  // Series & Store Breakdown
+  dailySeries: {
+    date: string;
+    day: number;
+    label: string;
+    pengunjungProduk: number;
+    halamanDilihat: number;
+    avgProdukDikunjungi: number;
+    melihatTanpaMembeli: number;
+    tingkatTanpaMembeli: number;
+    klikPencarian: number;
+    suka: number;
+    pengunjungKeranjang: number;
+    produkKeranjang: number;
+    tingkatKeranjang: number;
+    pembeliDibuat: number;
+    produkDibuat: number;
+    avgSkuDipesan: number;
+    penjualanDibuat: number;
+    konversiDibuat: number;
+    pembeliSiapDikirim: number;
+    produkSiapDikirim: number;
+    avgSkuSiapDikirim: number;
+    penjualanSiapDikirim: number;
+    konversiSiapDikirim: number;
+    rasioSiapVsDibuat: number;
+  }[];
+  storeLeaderboard: {
+    storeId: string;
+    storeName: string;
+    kanal: KanalKey;
+    status: string;
+    daysCount: number;
+    pengunjungProduk: number;
+    halamanDilihat: number;
+    pengunjungKeranjang: number;
+    tingkatKeranjang: number;
+    tingkatTanpaMembeli: number;
+    klikPencarian: number;
+    suka: number;
+    pembeliDibuat: number;
+    penjualanDibuat: number;
+    konversiDibuat: number;
+    pembeliSiapDikirim: number;
+    penjualanSiapDikirim: number;
+    konversiSiapDikirim: number;
+    rasioSiapVsDibuat: number;
+  }[];
+}
+
+export function getTinjauanProdukAnalytics(
+  records: TinjauanProdukRecord[],
+  stores: StoreMeta[],
+  month: string,
+  scope: MpFilterScope,
+  maxDayOfMonth?: number
+): TinjauanSummaryResult {
+  const days = getDaysInMonth(month);
+  const withinDay = (date: string) =>
+    !maxDayOfMonth || Number(date.slice(8, 10)) <= maxDayOfMonth;
+
+  const byDate = new Map<
+    string,
+    {
+      pengunjungProduk: number;
+      halamanDilihat: number;
+      produkDikunjungiSum: number;
+      melihatTanpaMembeli: number;
+      klikPencarian: number;
+      suka: number;
+      pengunjungKeranjang: number;
+      produkKeranjang: number;
+      pembeliDibuat: number;
+      produkDibuat: number;
+      skuDipesanSum: number;
+      penjualanDibuat: number;
+      pembeliSiapDikirim: number;
+      produkSiapDikirim: number;
+      skuSiapDikirimSum: number;
+      penjualanSiapDikirim: number;
+      count: number;
+    }
+  >();
+
+  const storeAgg = new Map<
+    string,
+    {
+      storeName: string;
+      kanal: KanalKey;
+      status: string;
+      dates: Set<string>;
+      pengunjungProduk: number;
+      halamanDilihat: number;
+      melihatTanpaMembeli: number;
+      klikPencarian: number;
+      suka: number;
+      pengunjungKeranjang: number;
+      pembeliDibuat: number;
+      penjualanDibuat: number;
+      pembeliSiapDikirim: number;
+      penjualanSiapDikirim: number;
+    }
+  >();
+
+  let rowCount = 0;
+
+  for (const r of records) {
+    if (r.month !== month || !withinDay(r.date)) continue;
+
+    // Store leaderboard collects all stores (or filtered by kanal if desired)
+    const meta = stores.find((s) => s.id === r.storeId);
+    const existingStore = storeAgg.get(r.storeId) || {
+      storeName: meta?.name || r.storeName,
+      kanal: meta?.kanal || r.kanal,
+      status: meta?.status || '-',
+      dates: new Set<string>(),
+      pengunjungProduk: 0,
+      halamanDilihat: 0,
+      melihatTanpaMembeli: 0,
+      klikPencarian: 0,
+      suka: 0,
+      pengunjungKeranjang: 0,
+      pembeliDibuat: 0,
+      penjualanDibuat: 0,
+      pembeliSiapDikirim: 0,
+      penjualanSiapDikirim: 0,
+    };
+    existingStore.dates.add(r.date);
+    existingStore.pengunjungProduk += r.pengunjungProduk;
+    existingStore.halamanDilihat += r.halamanDilihat;
+    existingStore.melihatTanpaMembeli += r.melihatTanpaMembeli;
+    existingStore.klikPencarian += r.klikPencarian;
+    existingStore.suka += r.suka;
+    existingStore.pengunjungKeranjang += r.pengunjungKeranjang;
+    existingStore.pembeliDibuat += r.pembeliDibuat;
+    existingStore.penjualanDibuat += r.penjualanDibuat;
+    existingStore.pembeliSiapDikirim += r.pembeliSiapDikirim;
+    existingStore.penjualanSiapDikirim += r.penjualanSiapDikirim;
+    storeAgg.set(r.storeId, existingStore);
+
+    const matchesScope =
+      scope === 'semua' || scope === r.kanal || scope === r.storeId;
+    if (!matchesScope) continue;
+
+    rowCount++;
+    const cur = byDate.get(r.date) || {
+      pengunjungProduk: 0,
+      halamanDilihat: 0,
+      produkDikunjungiSum: 0,
+      melihatTanpaMembeli: 0,
+      klikPencarian: 0,
+      suka: 0,
+      pengunjungKeranjang: 0,
+      produkKeranjang: 0,
+      pembeliDibuat: 0,
+      produkDibuat: 0,
+      skuDipesanSum: 0,
+      penjualanDibuat: 0,
+      pembeliSiapDikirim: 0,
+      produkSiapDikirim: 0,
+      skuSiapDikirimSum: 0,
+      penjualanSiapDikirim: 0,
+      count: 0,
+    };
+    cur.pengunjungProduk += r.pengunjungProduk;
+    cur.halamanDilihat += r.halamanDilihat;
+    cur.produkDikunjungiSum += r.produkDikunjungi;
+    cur.melihatTanpaMembeli += r.melihatTanpaMembeli;
+    cur.klikPencarian += r.klikPencarian;
+    cur.suka += r.suka;
+    cur.pengunjungKeranjang += r.pengunjungKeranjang;
+    cur.produkKeranjang += r.produkKeranjang;
+    cur.pembeliDibuat += r.pembeliDibuat;
+    cur.produkDibuat += r.produkDibuat;
+    cur.skuDipesanSum += r.skuDipesan;
+    cur.penjualanDibuat += r.penjualanDibuat;
+    cur.pembeliSiapDikirim += r.pembeliSiapDikirim;
+    cur.produkSiapDikirim += r.produkSiapDikirim;
+    cur.skuSiapDikirimSum += r.skuSiapDikirim;
+    cur.penjualanSiapDikirim += r.penjualanSiapDikirim;
+    cur.count += 1;
+    byDate.set(r.date, cur);
+  }
+
+  let pengunjungProduk = 0;
+  let halamanDilihat = 0;
+  let produkDikunjungiAcc = 0;
+  let melihatTanpaMembeli = 0;
+  let klikPencarian = 0;
+  let suka = 0;
+  let pengunjungKeranjang = 0;
+  let produkKeranjang = 0;
+  let pembeliDibuat = 0;
+  let produkDibuat = 0;
+  let skuDipesanAcc = 0;
+  let penjualanDibuat = 0;
+  let pembeliSiapDikirim = 0;
+  let produkSiapDikirim = 0;
+  let skuSiapDikirimAcc = 0;
+  let penjualanSiapDikirim = 0;
+
+  const dailySeries = Array.from(byDate.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, d]) => {
+      pengunjungProduk += d.pengunjungProduk;
+      halamanDilihat += d.halamanDilihat;
+      produkDikunjungiAcc += d.produkDikunjungiSum;
+      melihatTanpaMembeli += d.melihatTanpaMembeli;
+      klikPencarian += d.klikPencarian;
+      suka += d.suka;
+      pengunjungKeranjang += d.pengunjungKeranjang;
+      produkKeranjang += d.produkKeranjang;
+      pembeliDibuat += d.pembeliDibuat;
+      produkDibuat += d.produkDibuat;
+      skuDipesanAcc += d.skuDipesanSum;
+      penjualanDibuat += d.penjualanDibuat;
+      pembeliSiapDikirim += d.pembeliSiapDikirim;
+      produkSiapDikirim += d.produkSiapDikirim;
+      skuSiapDikirimAcc += d.skuSiapDikirimSum;
+      penjualanSiapDikirim += d.penjualanSiapDikirim;
+
+      return {
+        date,
+        day: Number(date.slice(8, 10)),
+        label: date.slice(8, 10),
+        pengunjungProduk: d.pengunjungProduk,
+        halamanDilihat: d.halamanDilihat,
+        avgProdukDikunjungi: safeDiv(d.produkDikunjungiSum, d.count),
+        melihatTanpaMembeli: d.melihatTanpaMembeli,
+        tingkatTanpaMembeli: safeDiv(d.melihatTanpaMembeli, d.pengunjungProduk),
+        klikPencarian: d.klikPencarian,
+        suka: d.suka,
+        pengunjungKeranjang: d.pengunjungKeranjang,
+        produkKeranjang: d.produkKeranjang,
+        tingkatKeranjang: safeDiv(d.pengunjungKeranjang, d.pengunjungProduk),
+        pembeliDibuat: d.pembeliDibuat,
+        produkDibuat: d.produkDibuat,
+        avgSkuDipesan: safeDiv(d.skuDipesanSum, d.count),
+        penjualanDibuat: d.penjualanDibuat,
+        konversiDibuat: safeDiv(d.pembeliDibuat, d.pengunjungProduk),
+        pembeliSiapDikirim: d.pembeliSiapDikirim,
+        produkSiapDikirim: d.produkSiapDikirim,
+        avgSkuSiapDikirim: safeDiv(d.skuSiapDikirimSum, d.count),
+        penjualanSiapDikirim: d.penjualanSiapDikirim,
+        konversiSiapDikirim: safeDiv(d.pembeliSiapDikirim, d.pengunjungProduk),
+        rasioSiapVsDibuat: safeDiv(d.pembeliSiapDikirim, d.pembeliDibuat),
+      };
+    });
+
+  const activeDays = dailySeries.length
+    ? dailySeries[dailySeries.length - 1].day
+    : 0;
+
+  const storeLeaderboard = Array.from(storeAgg.entries())
+    .map(([storeId, s]) => ({
+      storeId,
+      storeName: s.storeName,
+      kanal: s.kanal,
+      status: s.status,
+      daysCount: s.dates.size,
+      pengunjungProduk: s.pengunjungProduk,
+      halamanDilihat: s.halamanDilihat,
+      pengunjungKeranjang: s.pengunjungKeranjang,
+      tingkatKeranjang: safeDiv(s.pengunjungKeranjang, s.pengunjungProduk),
+      tingkatTanpaMembeli: safeDiv(s.melihatTanpaMembeli, s.pengunjungProduk),
+      klikPencarian: s.klikPencarian,
+      suka: s.suka,
+      pembeliDibuat: s.pembeliDibuat,
+      penjualanDibuat: s.penjualanDibuat,
+      konversiDibuat: safeDiv(s.pembeliDibuat, s.pengunjungProduk),
+      pembeliSiapDikirim: s.pembeliSiapDikirim,
+      penjualanSiapDikirim: s.penjualanSiapDikirim,
+      konversiSiapDikirim: safeDiv(s.pembeliSiapDikirim, s.pengunjungProduk),
+      rasioSiapVsDibuat: safeDiv(s.pembeliSiapDikirim, s.pembeliDibuat),
+    }))
+    .sort((a, b) => b.penjualanSiapDikirim - a.penjualanSiapDikirim || b.pengunjungProduk - a.pengunjungProduk);
+
+  return {
+    month,
+    scope,
+    daysInMonth: days,
+    activeDays,
+    rowCount,
+    pengunjungProduk,
+    halamanDilihat,
+    avgProdukDikunjungi: safeDiv(produkDikunjungiAcc, rowCount),
+    melihatTanpaMembeli,
+    tingkatTanpaMembeli: safeDiv(melihatTanpaMembeli, pengunjungProduk),
+    klikPencarian,
+    suka,
+    pengunjungKeranjang,
+    produkKeranjang,
+    tingkatKeranjang: safeDiv(pengunjungKeranjang, pengunjungProduk),
+    viewsPerVisitor: safeDiv(halamanDilihat, pengunjungProduk),
+    pembeliDibuat,
+    produkDibuat,
+    avgSkuDipesan: safeDiv(skuDipesanAcc, rowCount),
+    penjualanDibuat,
+    konversiDibuat: safeDiv(pembeliDibuat, pengunjungProduk),
+    aovDibuat: safeDiv(penjualanDibuat, pembeliDibuat),
+    pembeliSiapDikirim,
+    produkSiapDikirim,
+    avgSkuSiapDikirim: safeDiv(skuSiapDikirimAcc, rowCount),
+    penjualanSiapDikirim,
+    konversiSiapDikirim: safeDiv(pembeliSiapDikirim, pengunjungProduk),
+    aovSiapDikirim: safeDiv(penjualanSiapDikirim, pembeliSiapDikirim),
+    rasioSiapVsDibuat: safeDiv(pembeliSiapDikirim, pembeliDibuat),
+    dailySeries,
+    storeLeaderboard,
+  };
 }

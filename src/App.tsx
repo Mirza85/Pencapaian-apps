@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   Store,
+  BarChart3,
+  Eye,
   Package,
   Megaphone,
   HeartHandshake,
@@ -13,12 +15,16 @@ import {
   UserCheck,
   Calendar,
   RefreshCw,
+  Moon,
+  Sun,
 } from 'lucide-react';
 import rawDataset from './data/zymunoData.json';
 import type {
   DataBasis,
   EvaluasiRecord,
   PageKey,
+  TinjauanProdukRecord,
+  TinjauanUploadLog,
   ZymunoDataset,
 } from './types/zymuno';
 import { ALL_MONTHS_2026, formatMonthLabel } from './utils/formatters';
@@ -26,8 +32,17 @@ import {
   DEFAULT_SPREADSHEET_ID,
   syncFromGoogleSpreadsheet,
 } from './utils/xlsxImporter';
+import { mergeTinjauanRecords } from './utils/tinjauanImporter';
+import {
+  fetchEvaluationsAppsScript,
+  fetchTinjauanProdukAppsScript,
+  saveEvaluationAppsScript,
+  updateEvaluationStatusAppsScript,
+} from './utils/appsScriptClient';
 import { OverviewView } from './views/OverviewView';
 import { MarketplaceView } from './views/MarketplaceView';
+import { IklanView } from './views/IklanView';
+import { TinjauanProdukView } from './views/TinjauanProdukView';
 import { VarianView } from './views/VarianView';
 import { AkuisisiView } from './views/AkuisisiView';
 import { CrmView } from './views/CrmView';
@@ -41,10 +56,17 @@ const STORAGE_DATA_KEY = 'zymuno_custom_dataset_v2';
 const STORAGE_USER_KEY = 'zymuno_active_user_v1';
 const STORAGE_SHEET_ID_KEY = 'zymuno_sheet_id_v2';
 const STORAGE_AUTOSYNC_KEY = 'zymuno_autosync_v2';
+const STORAGE_APPS_SCRIPT_URL_KEY = 'zymuno_apps_script_url_v1';
+const STORAGE_APPS_SCRIPT_KEY = 'zymuno_apps_script_key_v1';
+const STORAGE_TINJAUAN_KEY = 'zymuno_tinjauan_produk_v1';
+const STORAGE_TINJAUAN_LOGS_KEY = 'zymuno_tinjauan_logs_v1';
+const STORAGE_DARK_MODE_KEY = 'zymuno_dark_mode_v1';
 
 const NAV_ITEMS: { id: PageKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'marketplace', label: 'Marketplace', icon: Store },
+  { id: 'iklan', label: 'Iklan', icon: BarChart3 },
+  { id: 'tinjauan', label: 'Tinjauan Produk', icon: Eye },
   { id: 'varian', label: 'Data Varian', icon: Package },
   { id: 'akuisisi', label: 'Akuisisi', icon: Megaphone },
   { id: 'crm', label: 'CRM', icon: HeartHandshake },
@@ -60,6 +82,50 @@ export function App() {
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [syncingLive, setSyncingLive] = useState(false);
   const [syncStatusText, setSyncStatusText] = useState<string>('Sheets V2');
+
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_DARK_MODE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const [appsScriptUrl, setAppsScriptUrl] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STORAGE_APPS_SCRIPT_URL_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const [appsScriptApiKey, setAppsScriptApiKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STORAGE_APPS_SCRIPT_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const [tinjauanRecords, setTinjauanRecords] = useState<TinjauanProdukRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_TINJAUAN_KEY);
+      if (saved) return JSON.parse(saved) as TinjauanProdukRecord[];
+    } catch {
+      // ignore
+    }
+    return BUILTIN_DATASET.tinjauanProdukDaily || [];
+  });
+
+  const [tinjauanLogs, setTinjauanLogs] = useState<TinjauanUploadLog[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_TINJAUAN_LOGS_KEY);
+      if (saved) return JSON.parse(saved) as TinjauanUploadLog[];
+    } catch {
+      // ignore
+    }
+    return [];
+  });
 
   const [spreadsheetId, setSpreadsheetId] = useState<string>(() => {
     try {
@@ -118,6 +184,12 @@ export function App() {
         return incoming.length ? [...prev, ...incoming] : prev;
       });
     }
+    // Merge any Tinjauan Produk rows parsed from sheet
+    if (next.tinjauanProdukDaily?.length) {
+      setTinjauanRecords((prev) =>
+        mergeTinjauanRecords(prev, next.tinjauanProdukDaily || [])
+      );
+    }
     try {
       localStorage.setItem(STORAGE_DATA_KEY, JSON.stringify(next));
     } catch {
@@ -125,12 +197,37 @@ export function App() {
     }
   }, []);
 
+  const syncAppsScriptRemote = useCallback(async () => {
+    const url = appsScriptUrl.trim();
+    if (!url) return;
+    const [remoteEv, remoteTp] = await Promise.all([
+      fetchEvaluationsAppsScript(url, appsScriptApiKey).catch(() => []),
+      fetchTinjauanProdukAppsScript(url, appsScriptApiKey).catch(() => []),
+    ]);
+    if (remoteEv.length) {
+      setEvaluasiList((prev) => {
+        const map = new Map<string, EvaluasiRecord>();
+        for (const p of prev) map.set(p.id, p);
+        for (const r of remoteEv) map.set(r.id, r);
+        return Array.from(map.values()).sort((a, b) =>
+          String(b.updatedAt).localeCompare(String(a.updatedAt))
+        );
+      });
+    }
+    if (remoteTp.length) {
+      setTinjauanRecords((prev) => mergeTinjauanRecords(prev, remoteTp));
+    }
+  }, [appsScriptUrl, appsScriptApiKey]);
+
   const triggerLiveSync = useCallback(
     async (silent = false) => {
       setSyncingLive(true);
       if (!silent) setSyncStatusText('Syncing...');
       try {
-        const fresh = await syncFromGoogleSpreadsheet(spreadsheetId, dataset);
+        const [fresh] = await Promise.all([
+          syncFromGoogleSpreadsheet(spreadsheetId, dataset),
+          syncAppsScriptRemote(),
+        ]);
         handleUpdateDataset(fresh);
         const hhmm = new Date().toLocaleTimeString('id-ID', {
           hour: '2-digit',
@@ -143,7 +240,7 @@ export function App() {
         setSyncingLive(false);
       }
     },
-    [spreadsheetId, dataset, handleUpdateDataset]
+    [spreadsheetId, dataset, handleUpdateDataset, syncAppsScriptRemote]
   );
 
   // Auto-sync live from Google Sheets V2 on initial load
@@ -205,6 +302,48 @@ export function App() {
     }
   }, [autoSync]);
 
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+    try {
+      localStorage.setItem(STORAGE_DARK_MODE_KEY, String(darkMode));
+    } catch {
+      // ignore
+    }
+  }, [darkMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_APPS_SCRIPT_URL_KEY, appsScriptUrl);
+      localStorage.setItem(STORAGE_APPS_SCRIPT_KEY, appsScriptApiKey);
+    } catch {
+      // ignore
+    }
+  }, [appsScriptUrl, appsScriptApiKey]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_TINJAUAN_KEY, JSON.stringify(tinjauanRecords));
+    } catch {
+      // ignore
+    }
+  }, [tinjauanRecords]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_TINJAUAN_LOGS_KEY, JSON.stringify(tinjauanLogs));
+    } catch {
+      // ignore
+    }
+  }, [tinjauanLogs]);
+
+  const handleSaveTinjauanRecords = (
+    incoming: TinjauanProdukRecord[],
+    logEntry: TinjauanUploadLog
+  ) => {
+    setTinjauanRecords((prev) => mergeTinjauanRecords(prev, incoming));
+    setTinjauanLogs((prev) => [logEntry, ...prev]);
+  };
+
   const handleResetDataset = () => {
     setDataset(BUILTIN_DATASET);
     setSyncStatusText('Snapshot V2');
@@ -217,6 +356,11 @@ export function App() {
 
   const handleAddEvaluasi = (rec: EvaluasiRecord) => {
     setEvaluasiList((prev) => [rec, ...prev]);
+    if (appsScriptUrl.trim()) {
+      saveEvaluationAppsScript(appsScriptUrl, rec, appsScriptApiKey).catch(() => {
+        // fallback remains stored locally
+      });
+    }
   };
 
   const handleUpdateEvaluasiStatus = (id: string, status: string) => {
@@ -227,6 +371,16 @@ export function App() {
           : item
       )
     );
+    if (appsScriptUrl.trim()) {
+      updateEvaluationStatusAppsScript(
+        appsScriptUrl,
+        id,
+        status,
+        appsScriptApiKey
+      ).catch(() => {
+        // local status still preserved
+      });
+    }
   };
 
   const handleDeleteEvaluasi = (id: string) => {
@@ -374,7 +528,10 @@ export function App() {
               </div>
 
               {/* Net vs Gross Basis Switch */}
-              {page !== 'crm' && page !== 'evaluasi' ? (
+              {page !== 'crm' &&
+              page !== 'evaluasi' &&
+              page !== 'iklan' &&
+              page !== 'tinjauan' ? (
                 <div className="inline-flex rounded-xl bg-slate-100 p-1">
                   <button
                     onClick={() => setBasis('bersih')}
@@ -430,6 +587,19 @@ export function App() {
               </button>
 
               <button
+                onClick={() => setDarkMode((d) => !d)}
+                className="rounded-xl border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
+                title={darkMode ? 'Beralih ke Mode Terang' : 'Beralih ke Mode Gelap'}
+                aria-label="Toggle Dark Mode"
+              >
+                {darkMode ? (
+                  <Sun className="h-4 w-4 text-amber-400" />
+                ) : (
+                  <Moon className="h-4 w-4" />
+                )}
+              </button>
+
+              <button
                 onClick={() => setSyncModalOpen(true)}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
                 title="Pengaturan Database Google Sheets"
@@ -454,6 +624,20 @@ export function App() {
           {page === 'marketplace' && (
             <MarketplaceView dataset={dataset} month={month} basis={basis} />
           )}
+          {page === 'iklan' && <IklanView dataset={dataset} month={month} />}
+          {page === 'tinjauan' && (
+            <TinjauanProdukView
+              dataset={dataset}
+              month={month}
+              onSelectMonth={setMonth}
+              records={tinjauanRecords}
+              uploadLogs={tinjauanLogs}
+              appsScriptUrl={appsScriptUrl}
+              appsScriptApiKey={appsScriptApiKey}
+              onSaveRecords={handleSaveTinjauanRecords}
+              onOpenDatabaseModal={() => setSyncModalOpen(true)}
+            />
+          )}
           {page === 'varian' && (
             <VarianView dataset={dataset} month={month} basis={basis} />
           )}
@@ -472,6 +656,7 @@ export function App() {
               onUpdateStatus={handleUpdateEvaluasiStatus}
               onDeleteEvaluasi={handleDeleteEvaluasi}
               activeUser={activeUser}
+              appsScriptConnected={Boolean(appsScriptUrl.trim())}
             />
           )}
         </main>
@@ -483,6 +668,11 @@ export function App() {
         dataset={dataset}
         spreadsheetId={spreadsheetId}
         onChangeSpreadsheetId={setSpreadsheetId}
+        appsScriptUrl={appsScriptUrl}
+        onChangeAppsScriptUrl={setAppsScriptUrl}
+        appsScriptApiKey={appsScriptApiKey}
+        onChangeAppsScriptApiKey={setAppsScriptApiKey}
+        onSyncAppsScriptData={syncAppsScriptRemote}
         autoSync={autoSync}
         onToggleAutoSync={setAutoSync}
         onUpdateDataset={handleUpdateDataset}

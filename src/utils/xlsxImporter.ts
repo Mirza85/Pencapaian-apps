@@ -10,6 +10,10 @@ import type {
   VariantKey,
   ZymunoDataset,
 } from '../types/zymuno';
+import {
+  mergeTinjauanRecords,
+  parseTinjauanProdukSheetAoA,
+} from './tinjauanImporter';
 
 export const DEFAULT_SPREADSHEET_ID = '1RgK7loAiR0biQZGFBlj0cMomj65Mkkr-GEE1DNBHFpA';
 
@@ -480,6 +484,16 @@ export function parseWorkbookArrayBuffer(
     }
   }
 
+  // Parse optional "Tinjauan Produk" tab if present in spreadsheet
+  const tpAoA = sheetToAoA(wb, 'Tinjauan Produk');
+  const sheetTinjauan = tpAoA.length
+    ? parseTinjauanProdukSheetAoA(tpAoA, fallbackDataset.stores)
+    : [];
+  const mergedTinjauan = mergeTinjauanRecords(
+    fallbackDataset.tinjauanProdukDaily || [],
+    sheetTinjauan
+  );
+
   return {
     ...fallbackDataset,
     metadata: {
@@ -496,6 +510,7 @@ export function parseWorkbookArrayBuffer(
     akuisisiDaily: akuisisiDaily.length ? akuisisiDaily : fallbackDataset.akuisisiDaily,
     crmDaily: crmDaily.length ? crmDaily : fallbackDataset.crmDaily,
     storeDaily: storeDaily.length ? storeDaily : fallbackDataset.storeDaily,
+    tinjauanProdukDaily: mergedTinjauan,
     evaluasiInitial: sheetEvaluasi.length ? sheetEvaluasi : fallbackDataset.evaluasiInitial,
     anomalies: anomalies.length ? anomalies : fallbackDataset.anomalies,
   };

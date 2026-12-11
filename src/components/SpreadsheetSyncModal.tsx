@@ -9,6 +9,7 @@ import {
   RefreshCw,
   ExternalLink,
   Link2,
+  HardDrive,
 } from 'lucide-react';
 import type { ZymunoDataset } from '../types/zymuno';
 import {
@@ -17,6 +18,7 @@ import {
   parseZymunoWorkbook,
   syncFromGoogleSpreadsheet,
 } from '../utils/xlsxImporter';
+import { pingAppsScript } from '../utils/appsScriptClient';
 
 interface SpreadsheetSyncModalProps {
   open: boolean;
@@ -24,6 +26,11 @@ interface SpreadsheetSyncModalProps {
   dataset: ZymunoDataset;
   spreadsheetId: string;
   onChangeSpreadsheetId: (id: string) => void;
+  appsScriptUrl: string;
+  onChangeAppsScriptUrl: (url: string) => void;
+  appsScriptApiKey: string;
+  onChangeAppsScriptApiKey: (key: string) => void;
+  onSyncAppsScriptData?: () => Promise<void>;
   autoSync: boolean;
   onToggleAutoSync: (val: boolean) => void;
   onUpdateDataset: (next: ZymunoDataset) => void;
@@ -36,6 +43,11 @@ export const SpreadsheetSyncModal: React.FC<SpreadsheetSyncModalProps> = ({
   dataset,
   spreadsheetId,
   onChangeSpreadsheetId,
+  appsScriptUrl,
+  onChangeAppsScriptUrl,
+  appsScriptApiKey,
+  onChangeAppsScriptApiKey,
+  onSyncAppsScriptData,
   autoSync,
   onToggleAutoSync,
   onUpdateDataset,
@@ -45,6 +57,8 @@ export const SpreadsheetSyncModal: React.FC<SpreadsheetSyncModalProps> = ({
   const [sheetInput, setSheetInput] = useState(
     spreadsheetId || DEFAULT_SPREADSHEET_ID
   );
+  const [scriptUrlInput, setScriptUrlInput] = useState(appsScriptUrl || '');
+  const [scriptKeyInput, setScriptKeyInput] = useState(appsScriptApiKey || '');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{
     type: 'ok' | 'err';
@@ -55,6 +69,42 @@ export const SpreadsheetSyncModal: React.FC<SpreadsheetSyncModalProps> = ({
 
   const activeSheetId = extractSpreadsheetId(sheetInput);
   const sheetUrl = `https://docs.google.com/spreadsheets/d/${activeSheetId}/edit`;
+
+  const handleTestAppsScript = async () => {
+    const trimmed = scriptUrlInput.trim();
+    onChangeAppsScriptUrl(trimmed);
+    onChangeAppsScriptApiKey(scriptKeyInput.trim());
+    if (!trimmed) {
+      setMessage({
+        type: 'ok',
+        text: 'URL Apps Script dikosongkan. Mode baca langsung Spreadsheet publik & simpan lokal aktif.',
+      });
+      return;
+    }
+    setLoading(true);
+    setMessage(null);
+    try {
+      const ping = await pingAppsScript(trimmed, scriptKeyInput.trim());
+      if (onSyncAppsScriptData) await onSyncAppsScriptData();
+      setMessage({
+        type: 'ok',
+        text: `Terhubung ke Apps Script (${
+          ping.spreadsheetName || 'Spreadsheet'
+        }): ${ping.evaluasiCount ?? 0} Evaluasi • ${
+          ping.tinjauanCount ?? 0
+        } baris Tinjauan Produk.`,
+      });
+    } catch (err) {
+      setMessage({
+        type: 'err',
+        text: `Gagal koneksi Apps Script: ${
+          err instanceof Error ? err.message : 'Pastikan deployment Web App akses Anyone'
+        }`,
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleGoogleSync = async () => {
     setLoading(true);
@@ -177,6 +227,59 @@ export const SpreadsheetSyncModal: React.FC<SpreadsheetSyncModalProps> = ({
                 className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
               />
               {loading ? 'Menyinkronkan...' : 'Sync Live Google Sheet'}
+            </button>
+          </div>
+        </div>
+
+        {/* Hybrid Apps Script Backend Card */}
+        <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-900">
+              <HardDrive className="h-4 w-4 text-indigo-600" />
+              Hybrid API Google Apps Script (Drive + Sheet 2-Arah)
+            </div>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                appsScriptUrl.trim()
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : 'bg-slate-200 text-slate-600'
+              }`}
+            >
+              {appsScriptUrl.trim() ? 'Terpasang' : 'Opsional'}
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-slate-600">
+            Tempel URL <strong>Web App Apps Script</strong> (dari deploy{' '}
+            <code>apps-script/Code.gs</code>) agar upload{' '}
+            <strong>Tinjauan Produk</strong> otomatis masuk ke{' '}
+            <strong>Google Drive</strong> &amp; sheet{' '}
+            <code>Tinjauan Produk</code>, serta catatan <strong>Evaluasi</strong>{' '}
+            tersimpan 2-arah ke Sheet.
+          </p>
+
+          <label className="mt-2.5 block text-[11px] font-semibold text-slate-600">
+            URL Web App Apps Script (<code>https://script.google.com/macros/s/.../exec</code>)
+          </label>
+          <input
+            value={scriptUrlInput}
+            onChange={(e) => setScriptUrlInput(e.target.value)}
+            placeholder="https://script.google.com/macros/s/.../exec"
+            className="mt-1 w-full rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500"
+          />
+
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <input
+              value={scriptKeyInput}
+              onChange={(e) => setScriptKeyInput(e.target.value)}
+              placeholder="API Key (opsional, jika diset di Code.gs)"
+              className="min-w-[180px] flex-1 rounded-xl border border-indigo-200 bg-white px-3 py-1.5 text-xs text-slate-800 outline-none focus:border-indigo-500"
+            />
+            <button
+              disabled={loading}
+              onClick={handleTestAppsScript}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50"
+            >
+              Simpan &amp; Uji Koneksi
             </button>
           </div>
         </div>

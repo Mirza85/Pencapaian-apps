@@ -1,9 +1,12 @@
 export type VariantKey = 'essential' | 'forMen' | 'forFemme';
 export type KanalKey = 'shopee' | 'lazada';
 export type DataBasis = 'bersih' | 'kotor';
+export type TinjauanFilterType = 'trafik' | 'pesanan';
 export type PageKey =
   | 'overview'
   | 'marketplace'
+  | 'iklan'
+  | 'tinjauan'
   | 'varian'
   | 'akuisisi'
   | 'crm'
@@ -182,6 +185,70 @@ export interface DataAnomaly {
   message: string;
 }
 
+export interface TinjauanProdukRecord {
+  id: string; // `${storeId}|${date}`
+  date: string; // YYYY-MM-DD
+  month: string; // YYYY-MM
+  storeId: string;
+  storeName: string;
+  kanal: KanalKey;
+  // Indikator Trafik
+  pengunjungProduk: number;
+  halamanDilihat: number;
+  produkDikunjungi: number;
+  melihatTanpaMembeli: number;
+  tingkatTanpaMembeli: number; // ratio 0..1
+  klikPencarian: number;
+  suka: number;
+  pengunjungKeranjang: number;
+  produkKeranjang: number;
+  tingkatKeranjang: number; // ratio 0..1
+  // Indikator Pesanan
+  pembeliDibuat: number;
+  produkDibuat: number;
+  skuDipesan: number;
+  penjualanDibuat: number;
+  konversiDibuat: number; // ratio 0..1
+  pembeliSiapDikirim: number;
+  produkSiapDikirim: number;
+  skuSiapDikirim: number;
+  penjualanSiapDikirim: number;
+  konversiSiapDikirim: number; // ratio 0..1
+  rasioSiapVsDibuat: number; // ratio 0..1
+  // Metadata Upload
+  fileName?: string;
+  driveFileUrl?: string;
+  uploadedAt?: string;
+}
+
+export interface TinjauanUploadLog {
+  id: string;
+  fileName: string;
+  storeId: string;
+  storeName: string;
+  kanal: KanalKey;
+  month: string;
+  rowsCount: number;
+  driveFileUrl?: string;
+  sheetSynced: boolean;
+  uploadedAt: string;
+}
+
+export interface EvaluasiPerTokoRecord {
+  storeId: string;
+  date: string; // YYYY-MM-DD
+  month: string;
+  biaya: number | null;
+  gOmzet: number | null;
+  nOmzet: number | null;
+  iklan: number | null;
+  platform: number | null;
+  nonIklan: number | null;
+  rValue: number | null;
+  rPaket: number | null;
+  rBotol: number | null;
+}
+
 export interface ZymunoDataset {
   metadata: {
     generatedAt: string;
@@ -199,6 +266,8 @@ export interface ZymunoDataset {
   akuisisiDaily: AkuisisiDailyRecord[];
   crmDaily: CrmDailyRecord[];
   storeDaily: StoreDailyRecord[];
+  tinjauanProdukDaily?: TinjauanProdukRecord[];
+  evaluasiPerToko?: EvaluasiPerTokoRecord[];
   evaluasiInitial: EvaluasiRecord[];
   anomalies?: DataAnomaly[];
 }

@@ -173,6 +173,7 @@ export const ChartTooltipCard: React.FC<{
   labelPrefix?: string;
   isPctKeys?: string[];
   isCountKeys?: string[];
+  isRatioKeys?: string[];
 }> = ({
   active,
   payload,
@@ -180,6 +181,7 @@ export const ChartTooltipCard: React.FC<{
   labelPrefix = 'Tanggal ',
   isPctKeys = ['cac', 'essentialCac', 'forMenCac', 'forFemmeCac'],
   isCountKeys = ['closing', 'botol', 'leadCs'],
+  isRatioKeys = ['roas'],
 }) => {
   if (!active || !payload?.length) return null;
   return (
@@ -194,6 +196,8 @@ export const ChartTooltipCard: React.FC<{
           const dk = String(entry.dataKey ?? '');
           const formatted = isPctKeys.includes(dk)
             ? formatPct(val)
+            : isRatioKeys.includes(dk)
+            ? `${val.toFixed(2)}x`
             : isCountKeys.includes(dk)
             ? val.toLocaleString('id-ID')
             : val >= 1000 || val <= -1000
