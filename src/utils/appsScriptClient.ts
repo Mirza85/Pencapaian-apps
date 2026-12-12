@@ -37,12 +37,36 @@ async function postAppsScript<T>(
   payload: Record<string, unknown>,
   apiKey?: string
 ): Promise<T> {
-  const body = JSON.stringify(apiKey ? { ...payload, apiKey } : payload);
-  // Use text/plain to avoid CORS preflight OPTIONS on Google Apps Script Web Apps
+  const fullPayload = apiKey ? { ...payload, apiKey } : payload;
+  try {
+    const proxyResp = await fetch('/api/gas', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetUrl: baseUrl.trim(),
+        method: 'POST',
+        payload: fullPayload,
+      }),
+    });
+    const ct = proxyResp.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      const json = (await proxyResp.json()) as T & { ok?: boolean; error?: string };
+      if (!proxyResp.ok || (json && json.ok === false)) {
+        throw new Error(json?.error || `Apps Script Proxy HTTP ${proxyResp.status}`);
+      }
+      return json;
+    }
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('Failed to fetch')) {
+      throw err;
+    }
+  }
+
+  // Fallback direct call (local Vite preview without Worker /api/gas)
   const resp = await fetch(baseUrl.trim(), {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body,
+    body: JSON.stringify(fullPayload),
     redirect: 'follow',
   });
   if (!resp.ok) {
@@ -60,12 +84,33 @@ async function getAppsScript<T>(
   action: string,
   apiKey?: string
 ): Promise<T> {
-  const url = buildGetUrl(baseUrl, {
+  const targetUrl = buildGetUrl(baseUrl, {
     mode: 'json',
     action,
     ...(apiKey ? { apiKey } : {}),
   });
-  const resp = await fetch(url, { cache: 'no-store', redirect: 'follow' });
+  try {
+    const proxyResp = await fetch('/api/gas', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetUrl, method: 'GET' }),
+    });
+    const ct = proxyResp.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      const json = (await proxyResp.json()) as T & { ok?: boolean; error?: string };
+      if (!proxyResp.ok || (json && json.ok === false)) {
+        throw new Error(json?.error || `Apps Script Proxy HTTP ${proxyResp.status}`);
+      }
+      return json;
+    }
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('Failed to fetch')) {
+      throw err;
+    }
+  }
+
+  // Fallback direct call (local Vite preview)
+  const resp = await fetch(targetUrl, { redirect: 'follow' });
   if (!resp.ok) {
     throw new Error(`Apps Script HTTP ${resp.status}`);
   }

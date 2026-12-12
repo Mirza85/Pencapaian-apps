@@ -209,10 +209,21 @@ function debugAll() {
 /* Membaca sheet                                                        */
 /* ------------------------------------------------------------------ */
 
+/** Jalankan sekali dari editor Apps Script untuk menyetujui izin SpreadsheetApp & DriveApp sekaligus. */
+function authorizePermissions() {
+  const ss = openSpreadsheet_();
+  const folder = getOrCreateDriveFolder_();
+  Logger.log('OK: Spreadsheet "%s" | Drive Folder "%s"', ss.getName(), folder.getUrl());
+}
+
 function openSpreadsheet_() {
-  return CONFIG.SPREADSHEET_ID
+  const ss = CONFIG.SPREADSHEET_ID
     ? SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID)
     : SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) {
+    throw new Error('Spreadsheet tidak ditemukan. Jika script berdiri sendiri (standalone), isi CONFIG.SPREADSHEET_ID.');
+  }
+  return ss;
 }
 
 function loadAll_() {

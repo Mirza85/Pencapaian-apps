@@ -480,6 +480,12 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
 .hy-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .hy-head h2 { font-size: 17px; font-weight: 700; }
 .hy-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 12px; }
+.inp {
+  width: 100%; min-width: 0; box-sizing: border-box; font: inherit; color: inherit;
+  background: var(--panel); border: 1px solid var(--edge); border-radius: 9px; padding: 8px 12px; font-weight: 500;
+}
+.inp:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
+.fatal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .tp-drop {
   border: 1.5px dashed var(--line-2); border-radius: 10px; background: var(--sunk);
@@ -537,15 +543,15 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
     <p class="p-sub">Hubungkan URL Web App <code>Code.gs</code> agar upload <b>Tinjauan Produk</b> otomatis masuk ke <b>Google Drive</b> &amp; sheet baru <b>Tinjauan Produk</b>, serta catatan <b>Evaluasi</b> tersimpan langsung ke Google Sheet.</p>
     <label class="ev-field">
       <span>URL Web App Apps Script (<code>https://script.google.com/macros/s/.../exec</code>)</span>
-      <input type="url" class="sel" id="hy-in-url" placeholder="https://script.google.com/macros/s/.../exec">
+      <input type="url" class="inp" id="hy-in-url" placeholder="https://script.google.com/macros/s/.../exec">
     </label>
     <label class="ev-field">
       <span>API Key Apps Script (opsional, jika diset di Code.gs)</span>
-      <input type="text" class="sel" id="hy-in-key" placeholder="Kosongkan jika tidak memakai API_KEY">
+      <input type="text" class="inp" id="hy-in-key" placeholder="Kosongkan jika tidak memakai API_KEY">
     </label>
     <label class="ev-field">
       <span>ID Google Spreadsheet (fallback baca langsung jika Web App URL kosong)</span>
-      <input type="text" class="sel" id="hy-in-sheet" placeholder="1RgK7loAiR0biQZGFBlj0cMomj65Mkkr-GEE1DNBHFpA">
+      <input type="text" class="inp" id="hy-in-sheet" placeholder="1RgK7loAiR0biQZGFBlj0cMomj65Mkkr-GEE1DNBHFpA">
     </label>
     <p class="p-note" id="hy-m-msg" role="status"></p>
     <div class="hy-actions">
@@ -4736,7 +4742,7 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
     window.scrollTo(0, 0);
   }
 
-  function load(force) {
+  function load(force, bypassAppsScript) {
     document.body.classList.add('busy');
     var ok = function (payload) {
       DATA = payload;
@@ -4754,11 +4760,18 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
       box.className = 'err';
       box.appendChild(h('b', { text: 'Data tidak bisa dimuat' }));
       box.appendChild(h('p', { text: msg }));
-      box.appendChild(h('button', { type: 'button', class: 'btn', text: 'Coba lagi', onclick: function () { box.hidden = true; $('#boot').hidden = false; load(true); } }));
+      var acts = h('div', { class: 'fatal-actions' });
+      acts.appendChild(h('button', { type: 'button', class: 'btn', text: 'Coba lagi', onclick: function () { box.hidden = true; $('#boot').hidden = false; load(true, bypassAppsScript); } }));
+      var cfg = window.ZymunoHybrid && window.ZymunoHybrid.getConfig();
+      if (cfg && cfg.appsScriptUrl && !bypassAppsScript) {
+        acts.appendChild(h('button', { type: 'button', class: 'btn', text: 'Muat dari Spreadsheet V2 langsung', onclick: function () { box.hidden = true; $('#boot').hidden = false; load(true, true); } }));
+        acts.appendChild(h('button', { type: 'button', class: 'btn', text: 'Atur Hybrid API', onclick: function () { var b = $('#hy-cfg-btn'); if (b) b.click(); } }));
+      }
+      box.appendChild(acts);
       box.hidden = false;
     };
     if (window.ZymunoHybrid) {
-      window.ZymunoHybrid.getAllData(!!force).then(function (payload) {
+      window.ZymunoHybrid.getAllData(!!force, !!bypassAppsScript).then(function (payload) {
         var modeLbl = $('#hy-mode-lbl');
         if (modeLbl) modeLbl.textContent = payload && payload.sourceMode === 'apps-script' ? 'AppsScript' : 'SheetLive';
         ok(payload);

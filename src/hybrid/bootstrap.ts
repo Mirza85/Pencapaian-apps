@@ -115,7 +115,28 @@ async function getAppsScriptJson<T>(
     if (v) u.searchParams.set(k, v);
   });
   if (apiKey) u.searchParams.set('apiKey', apiKey);
-  const resp = await fetch(u.toString(), { cache: 'no-store', redirect: 'follow' });
+  const targetUrl = u.toString();
+
+  // Route through same-origin Cloudflare Worker proxy (/api/gas) to eliminate CORS / redirect failures
+  const proxyResp = await fetch('/api/gas', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ targetUrl, method: 'GET' }),
+  }).catch(() => null);
+
+  if (proxyResp) {
+    const ct = proxyResp.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      const data = (await proxyResp.json()) as T & { ok?: boolean; error?: string };
+      if (!proxyResp.ok || (data && data.ok === false)) {
+        throw new Error(data?.error || `Apps Script HTTP ${proxyResp.status}`);
+      }
+      return data;
+    }
+  }
+
+  // Fallback for Vite localhost preview where /api/gas is absent
+  const resp = await fetch(targetUrl, { redirect: 'follow' });
   if (!resp.ok) throw new Error(`Apps Script HTTP ${resp.status}`);
   const data = (await resp.json()) as T & { ok?: boolean; error?: string };
   if (data && data.ok === false && data.error) throw new Error(data.error);
@@ -127,11 +148,33 @@ async function postAppsScriptJson<T>(
   payload: Record<string, unknown>,
   apiKey?: string
 ): Promise<T> {
-  const body = JSON.stringify(apiKey ? { ...payload, apiKey } : payload);
+  const fullPayload = apiKey ? { ...payload, apiKey } : payload;
+
+  const proxyResp = await fetch('/api/gas', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      targetUrl: baseUrl,
+      method: 'POST',
+      payload: fullPayload,
+    }),
+  }).catch(() => null);
+
+  if (proxyResp) {
+    const ct = proxyResp.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      const data = (await proxyResp.json()) as T & { ok?: boolean; error?: string };
+      if (!proxyResp.ok || (data && data.ok === false)) {
+        throw new Error(data?.error || `Apps Script HTTP ${proxyResp.status}`);
+      }
+      return data;
+    }
+  }
+
   const resp = await fetch(baseUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body,
+    body: JSON.stringify(fullPayload),
     redirect: 'follow',
   });
   if (!resp.ok) throw new Error(`Apps Script HTTP ${resp.status}`);
@@ -142,11 +185,11 @@ async function postAppsScriptJson<T>(
 
 let lastSheetEvaluations: Record<string, unknown>[] = [];
 
-export async function getAllData(force = false) {
+export async function getAllData(force = false, bypassAppsScript = false) {
   const cfg = getConfig();
   const localTp = readJson<TinjauanProdukRecord[]>(KEYS.TINJAUAN, []);
 
-  if (cfg.appsScriptUrl) {
+  if (cfg.appsScriptUrl && !bypassAppsScript) {
     const payload = await getAppsScriptJson<Record<string, unknown>>(
       cfg.appsScriptUrl,
       { mode: 'json', action: 'all', force: force ? '1' : '0' },
