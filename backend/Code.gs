@@ -71,39 +71,70 @@ function jsonOut_(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+function getExpectedApiKey_() {
+  try {
+    const prop = PropertiesService.getScriptProperties().getProperty('API_SECRET_KEY');
+    if (prop && String(prop).trim()) return String(prop).trim();
+  } catch (_err) {
+    // ignore if properties inaccessible
+  }
+  return String(CONFIG.API_KEY || '').trim();
+}
+
 function checkApiKey_(provided) {
-  if (CONFIG.API_KEY && String(provided || '') !== String(CONFIG.API_KEY)) {
+  const expected = getExpectedApiKey_();
+  if (expected && String(provided || '').trim() !== expected) {
     throw new Error('API Key tidak cocok.');
   }
 }
 
+function dispatchApiAction_(action, payload) {
+  const act = String(action || '').trim();
+  const p = payload && typeof payload === 'object' ? payload : {};
+
+  if (act === 'ping') {
+    const ss = openSpreadsheet_();
+    return {
+      ok: true,
+      message: 'Pencapaian Zymuno API aktif',
+      spreadsheetName: ss.getName(),
+      tinjauanCount: getTinjauanProduk_().length,
+      evaluasiCount: getEvaluations().length,
+      timestamp: new Date().toISOString()
+    };
+  }
+  if (act === 'getEvaluations' || act === 'evaluasi') {
+    return { ok: true, items: getEvaluations() };
+  }
+  if (act === 'getTinjauanProduk' || act === 'tinjauan') {
+    return { ok: true, items: getTinjauanProduk_() };
+  }
+  if (act === 'getAllData' || act === 'all') {
+    const force = p.force === true || p.force === '1' || p.force === 'true';
+    const data = getAllData(force);
+    data.ok = true;
+    data.tinjauanProduk = getTinjauanProduk_();
+    data.evaluasi = getEvaluations();
+    return data;
+  }
+  if (act === 'saveEvaluation') {
+    return { ok: true, item: saveEvaluation(p.evaluation || p) };
+  }
+  if (act === 'updateEvaluationStatus') {
+    return { ok: true, item: updateEvaluationStatus_(p.id, p.status) };
+  }
+  if (act === 'saveTinjauanProduk') {
+    return saveTinjauanProduk_(p);
+  }
+  throw new Error('Action tidak dikenal: ' + act);
+}
+
 function doGet(e) {
   const params = (e && e.parameter) || {};
-  if (params.mode === 'json') {
+  if (params.action || params.mode === 'json') {
     try {
       checkApiKey_(params.apiKey);
-      const action = params.action || 'all';
-      if (action === 'ping') {
-        const ss = openSpreadsheet_();
-        return jsonOut_({
-          ok: true,
-          spreadsheetName: ss.getName(),
-          tinjauanCount: getTinjauanProduk_().length,
-          evaluasiCount: getEvaluations().length
-        });
-      }
-      if (action === 'evaluasi') {
-        return jsonOut_({ ok: true, items: getEvaluations() });
-      }
-      if (action === 'tinjauan') {
-        return jsonOut_({ ok: true, items: getTinjauanProduk_() });
-      }
-      const force = params.force === '1' || params.force === 'true';
-      const payload = getAllData(force);
-      payload.ok = true;
-      payload.tinjauanProduk = getTinjauanProduk_();
-      payload.evaluasi = getEvaluations();
-      return jsonOut_(payload);
+      return jsonOut_(dispatchApiAction_(params.action || 'all', params));
     } catch (err) {
       return jsonOut_({ ok: false, error: String(err && err.message ? err.message : err) });
     }
@@ -119,17 +150,8 @@ function doPost(e) {
     const raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
     const body = JSON.parse(raw);
     checkApiKey_(body.apiKey);
-    const action = body.action || '';
-    if (action === 'saveEvaluation') {
-      return jsonOut_({ ok: true, item: saveEvaluation(body.evaluation) });
-    }
-    if (action === 'updateEvaluationStatus') {
-      return jsonOut_({ ok: true, item: updateEvaluationStatus_(body.id, body.status) });
-    }
-    if (action === 'saveTinjauanProduk') {
-      return jsonOut_(saveTinjauanProduk_(body));
-    }
-    throw new Error('Action tidak dikenal: ' + action);
+    const payload = body.payload && typeof body.payload === 'object' ? body.payload : body;
+    return jsonOut_(dispatchApiAction_(body.action || '', payload));
   } catch (err) {
     return jsonOut_({ ok: false, error: String(err && err.message ? err.message : err) });
   }

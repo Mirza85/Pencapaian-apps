@@ -1,0 +1,19 @@
+{
+  "name": "Pencapaian Zymuno",
+  "short_name": "Zymuno",
+  "description": "Dashboard pencapaian Zymuno (Overview, Marketplace, Iklan, Tinjauan Produk, Data Varian, Akuisisi, CRM, Estimasi, Evaluasi).",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e1d30",
+  "theme_color": "#0e1d30",
+  "lang": "id-ID",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
