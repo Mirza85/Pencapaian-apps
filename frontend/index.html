@@ -505,6 +505,31 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
 .tp-status a { color: var(--focus); font-weight: 600; text-decoration: none; }
 .tp-status a:hover { text-decoration: underline; }
 
+/* ---------- Auth Gate & API Shopee ---------- */
+.rail-user { padding: 8px 10px; border: 1px solid rgba(255,255,255,.12); border-radius: 8px; background: rgba(255,255,255,.04); display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--rail-ink); }
+.rail-user b { color: #fff; font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-user span { color: #7cc0ff; font-size: 11px; font-weight: 600; }
+.hy-auth { position: fixed; inset: 0; z-index: 80; background: var(--plane); display: grid; place-items: center; padding: 20px; }
+.hy-auth[hidden] { display: none !important; }
+.hy-auth-card { width: 100%; max-width: 410px; background: var(--panel); border: 1px solid var(--edge); border-radius: 16px; padding: 26px 26px 22px; box-shadow: 0 20px 50px rgba(15, 23, 42, .12); display: flex; flex-direction: column; gap: 14px; }
+.hy-auth-brand { display: flex; align-items: baseline; gap: 8px; }
+.hy-auth-brand b { font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
+.hy-auth-brand span { font-size: 12px; font-weight: 600; color: var(--focus); background: color-mix(in srgb, var(--focus) 12%, var(--panel)); padding: 2px 8px; border-radius: 999px; }
+.hy-auth-err { background: color-mix(in srgb, var(--bad) 10%, var(--panel)); border: 1px solid color-mix(in srgb, var(--bad) 30%, var(--edge)); color: var(--bad); font-size: 13px; padding: 9px 12px; border-radius: 9px; font-weight: 500; }
+.hy-auth-err[hidden] { display: none; }
+.hy-auth-foot { font-size: 12px; color: var(--ink-3); border-top: 1px solid var(--line); padding-top: 10px; line-height: 1.5; }
+
+.sp-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid var(--edge); background: var(--sunk); color: var(--ink-2); }
+.sp-badge.live { color: var(--good); border-color: color-mix(in srgb, var(--good) 35%, var(--edge)); }
+.sp-badge.demo { color: var(--focus); border-color: color-mix(in srgb, var(--focus) 35%, var(--edge)); }
+.sp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 820px) { .sp-grid { grid-template-columns: 1fr; } }
+.sp-shop-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 10px; background: var(--sunk); flex-wrap: wrap; }
+.sp-shop-meta b { font-size: 13.5px; display: block; }
+.sp-shop-meta small { font-size: 12px; color: var(--ink-3); }
+.sp-btn-pri { background: var(--focus); color: #fff; border-color: var(--focus); }
+.sp-btn-pri:hover { filter: brightness(1.06); }
+
 @media (max-width: 820px) {
   .rail { flex-direction: column; align-items: stretch; padding: 8px; gap: 6px; }
   .nav { grid-template-columns: repeat(5, minmax(0, 1fr)); }
@@ -522,6 +547,10 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
     <div class="brand"><b>Pencapaian</b><span>Zymuno</span></div>
     <nav class="nav" aria-label="Menu utama" id="nav"></nav>
     <div class="rail-foot">
+      <div class="rail-user" id="hy-user-box" hidden>
+        <b id="hy-user-name">User</b>
+        <span id="hy-user-role">Role</span>
+      </div>
       <button type="button" class="rail-btn" id="hy-install-btn" hidden>
         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span>Install App</span>
@@ -535,6 +564,10 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
         <svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         <span>API</span>
         <b id="hy-mode-lbl">GAS</b>
+      </button>
+      <button type="button" class="rail-btn" id="hy-logout-btn" hidden>
+        <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        <span>Keluar</span>
       </button>
     </div>
   </aside>
@@ -571,6 +604,26 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
       <button type="button" class="btn" id="hy-m-save">Simpan &amp; Muat Ulang</button>
     </div>
   </section>
+</div>
+<div class="hy-auth" id="hy-auth-back">
+  <form class="hy-auth-card" id="hy-auth-form" autocomplete="on">
+    <div class="hy-auth-brand">
+      <b>Pencapaian Zymuno</b>
+      <span>Portal Internal &amp; API</span>
+    </div>
+    <p class="p-sub">Masuk untuk mengakses dashboard analitik marketplace, performa iklan, dan integrasi API Shopee Seller.</p>
+    <div class="hy-auth-err" id="hy-auth-err" hidden></div>
+    <label class="ev-field" style="margin-bottom:0">
+      <span>Username</span>
+      <input type="text" class="inp" id="hy-auth-user" placeholder="Masukkan username" required autocomplete="username">
+    </label>
+    <label class="ev-field" style="margin-bottom:0">
+      <span>Password</span>
+      <input type="password" class="inp" id="hy-auth-pass" placeholder="Masukkan password" required autocomplete="current-password">
+    </label>
+    <button type="submit" class="btn sp-btn-pri" id="hy-auth-submit" style="justify-content:center;padding:10px 14px">Masuk ke Dashboard</button>
+    <p class="hy-auth-foot">Akses data live perusahaan terlindungi autentikasi sesi. Akun reviewer Go-Live Shopee hanya mengakses data simulasi Sandbox.</p>
+  </form>
 </div>
 <script src="./vendor/xlsx.full.min.js"></script>
 <script src="./xlsx-parsers.js"></script>
@@ -1056,7 +1109,7 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
     var st = clear(pg.r.status);
     st.appendChild(h('span', { class: 'dot' + (warn ? ' warn' : '') }));
     st.appendChild(h('span', { text: msg }));
-    pg.r.stamp.textContent = 'Diperbarui ' + new Date(DATA.generatedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    pg.r.stamp.textContent = 'Diperbarui ' + new Date((DATA && DATA.generatedAt) || Date.now()).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
   }
   function setNotices(pg, list) {
     var box = clear(pg.r.notices);
@@ -4719,12 +4772,428 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
   })();
   pages.tinjauan = tpPage;
 
+  /* ================= halaman API Shopee ================= */
+  var shopeeApiPage = (function () {
+    var pg = { id: 'shopee-api', nav: 'shopee-api', r: {}, redraws: [] };
+    pg.el = h('section', { class: 'page', 'data-page': 'shopee-api', hidden: true });
+    var state = { fn: 'returns', shopId: 'all', days: 30, demo: false, loading: false, lastData: null, cfg: null, shops: null, msg: '', msgErr: false };
+
+    pageShell(pg, 'API Shopee', {
+      month: false, basis: false,
+      extra: function (bar) {
+        var r = pg.r;
+        r.fnSel = h('select', { class: 'sel', 'aria-label': 'Fungsi API Shopee' },
+          h('option', { value: 'returns', text: 'Data Return' }),
+          h('option', { value: 'ads', text: 'Data Iklan' }),
+          h('option', { value: 'livestream', text: 'Live Streaming' }),
+          h('option', { value: 'connect', text: 'Koneksi Toko & Key' })
+        );
+        r.fnSel.addEventListener('change', function (e) {
+          state.fn = e.target.value;
+          state.msg = '';
+          loadShopee(false);
+        });
+        r.shopSel = h('select', { class: 'sel', 'aria-label': 'Toko Shopee' }, h('option', { value: 'all', text: 'Semua Toko Shopee' }));
+        r.shopSel.addEventListener('change', function (e) {
+          state.shopId = e.target.value;
+          loadShopee(false);
+        });
+        r.daysSel = h('select', { class: 'sel', 'aria-label': 'Rentang hari' },
+          h('option', { value: '7', text: '7 Hari' }),
+          h('option', { value: '14', text: '14 Hari' }),
+          h('option', { value: '30', text: '30 Hari', selected: true })
+        );
+        r.daysSel.addEventListener('change', function (e) {
+          state.days = Number(e.target.value) || 30;
+          loadShopee(false);
+        });
+        r.demoBtn = h('button', { type: 'button', class: 'btn', onclick: function () { state.demo = !state.demo; loadShopee(false); } }, 'Preview Demo');
+        r.modeBadge = h('span', { class: 'sp-badge demo', text: 'Sandbox Demo' });
+        bar.appendChild(r.fnSel);
+        bar.appendChild(r.shopSel);
+        bar.appendChild(r.daysSel);
+        bar.appendChild(r.demoBtn);
+        bar.appendChild(r.modeBadge);
+      }
+    });
+
+    // Override tombol Muat ulang di pageShell supaya hanya memuat ulang API Shopee
+    var reloadBtn = pg.el.querySelector('.filters button.btn:last-child');
+    if (reloadBtn) {
+      var clone = reloadBtn.cloneNode(true);
+      clone.addEventListener('click', function () { loadShopee(true); });
+      reloadBtn.parentNode.replaceChild(clone, reloadBtn);
+    }
+
+    var r = pg.r;
+    r.msgBox = h('div', { class: 'notice', hidden: true });
+    r.eqBox = h('section', { class: 'eq', 'aria-label': 'Ringkasan API Shopee' }, tileEl(pg, 'S1'), tileEl(pg, 'S2', '÷'), tileEl(pg, 'S3', '='));
+    r.minis = h('dl', { class: 'minis' });
+    r.chHead = h('h2'); r.chSub = h('p', { class: 'p-sub' }); r.chLeg = h('ul', { class: 'legend' }); r.chHost = h('div', { class: 'chart' });
+    r.chPanel = h('section', { class: 'panel' }, h('div', { class: 'p-head' }, h('div', null, r.chHead, r.chSub), r.chLeg), r.chHost);
+    r.tbHead = h('h2'); r.tbSub = h('p', { class: 'p-sub' }); r.tbHost = h('div', { class: 'tscroll' });
+    r.tbPanel = h('section', { class: 'panel' }, h('div', { class: 'p-head' }, h('div', null, r.tbHead, r.tbSub)), r.tbHost);
+    r.cfgWrap = h('div', { class: 'stack', hidden: true });
+    r.content.appendChild(h('div', { class: 'stack' }, r.msgBox, r.eqBox, r.minis, r.chPanel, r.tbPanel, r.cfgWrap));
+
+    function setBanner(text, isErr) {
+      state.msg = text || '';
+      state.msgErr = !!isErr;
+      if (!state.msg) { r.msgBox.hidden = true; return; }
+      clear(r.msgBox);
+      r.msgBox.className = isErr ? 'err' : 'notice';
+      r.msgBox.appendChild(h('b', { text: isErr ? 'Perhatian' : 'Info API Shopee' }));
+      r.msgBox.appendChild(h('span', { text: state.msg }));
+      r.msgBox.hidden = false;
+    }
+
+    function populateShops(shops) {
+      var cur = state.shopId || 'all';
+      clear(r.shopSel);
+      r.shopSel.appendChild(h('option', { value: 'all', text: 'Semua Toko (' + (shops || []).length + ')' }));
+      (shops || []).forEach(function (s) {
+        r.shopSel.appendChild(h('option', { value: s.shop_id, text: (s.shop_name || 'Shop #' + s.shop_id) + (s.env === 'sandbox' ? ' [Sandbox]' : ''), selected: String(s.shop_id) === String(cur) }));
+      });
+    }
+
+    function renderConnectView() {
+      r.eqBox.hidden = true; r.minis.hidden = true; r.chPanel.hidden = true; r.tbPanel.hidden = true;
+      r.cfgWrap.hidden = false;
+      clear(r.cfgWrap);
+      var cfg = state.cfg || { envMode: 'sandbox', partnerId: '1259660', hasPartnerKey: false, partnerKeyMasked: '', callbackUrl: location.origin + '/api/shopee/callback' };
+      var hy = window.ZymunoHybrid;
+      var isRev = hy && hy.isReviewerRole();
+
+      var envSel = h('select', { class: 'sel' },
+        h('option', { value: 'sandbox', text: 'Sandbox (Testing & Reviewer)', selected: cfg.envMode !== 'live' }),
+        h('option', { value: 'live', text: 'Live Production (Seller Verified)', selected: cfg.envMode === 'live' })
+      );
+      var inPid = h('input', { type: 'text', class: 'inp', value: cfg.partnerId || '1259660', placeholder: '1259660' });
+      var inKey = h('input', { type: 'password', class: 'inp', placeholder: cfg.hasPartnerKey ? 'Tersimpan (' + cfg.partnerKeyMasked + ') — kosongkan jika tidak diubah' : 'Masukkan API Partner Key Shopee' });
+      if (isRev) { envSel.disabled = true; inPid.disabled = true; inKey.disabled = true; }
+
+      var statusEl = h('p', { class: 'p-note', text: cfg.hasPartnerKey ? 'Partner Key tersimpan aman di Cloudflare KV (' + cfg.partnerKeyMasked + ').' : 'Partner Key belum disimpan — isi Test/Live Partner Key Anda lalu klik Simpan.' });
+
+      var saveBtn = h('button', {
+        type: 'button', class: 'btn sp-btn-pri',
+        disabled: isRev,
+        onclick: function () {
+          statusEl.textContent = 'Menyimpan konfigurasi Shopee...';
+          hy.saveShopeeConfig({ envMode: envSel.value, partnerId: inPid.value.trim(), partnerKey: inKey.value.trim() }).then(function (res) {
+            state.cfg = res;
+            inKey.value = '';
+            statusEl.textContent = 'Tersimpan! Mode: ' + res.envMode.toUpperCase() + ' | Partner ID: ' + res.partnerId;
+            loadShopee(true);
+          }).catch(function (e) { statusEl.textContent = 'Gagal menyimpan: ' + e.message; });
+        }
+      }, 'Simpan Pengaturan API');
+
+      var oauthBtn = h('button', {
+        type: 'button', class: 'btn',
+        disabled: isRev,
+        onclick: function () {
+          statusEl.textContent = 'Membuat tautan otorisasi OAuth Shopee...';
+          hy.getShopeeAuthUrl().then(function (res) {
+            window.open(res.authUrl, '_blank', 'noopener');
+            statusEl.textContent = 'Tab otorisasi Shopee dibuka (' + res.envMode.toUpperCase() + '). Selesaikan login seller lalu klik Muat ulang.';
+          }).catch(function (e) { statusEl.textContent = e.message; });
+        }
+      }, 'Hubungkan Toko Shopee (OAuth)');
+
+      var p1 = h('section', { class: 'panel stack' },
+        h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Konfigurasi Partner Key & OAuth 2.0' }), h('p', { class: 'p-sub', text: isRev ? 'Mode Reviewer aktif: tampilan read-only untuk pengujian UI.' : 'Partner Key disimpan di Cloudflare KV dan tidak pernah dikirim ke browser setelah disimpan.' }))),
+        h('div', { class: 'sp-grid' },
+          h('label', { class: 'ev-field' }, h('span', { text: 'Lingkungan API' }), envSel),
+          h('label', { class: 'ev-field' }, h('span', { text: 'Partner ID Shopee' }), inPid),
+          h('label', { class: 'ev-field' }, h('span', { text: 'API Partner Key (Secret)' }), inKey),
+          h('label', { class: 'ev-field' }, h('span', { text: 'Callback / Redirect URL Resmi' }), h('input', { type: 'text', class: 'inp', value: cfg.callbackUrl || (location.origin + '/api/shopee/callback'), readonly: true }))
+        ),
+        statusEl,
+        h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px' }, saveBtn, oauthBtn)
+      );
+
+      var shops = state.shops || [];
+      var listBox = h('div', { class: 'stack' });
+      if (!shops.length) {
+        listBox.appendChild(h('p', { class: 'p-sub', text: 'Belum ada toko Shopee yang terhubung. Pastikan Partner Key sudah disimpan, lalu klik Hubungkan Toko Shopee (OAuth).' }));
+      } else {
+        shops.forEach(function (sh) {
+          var expTxt = sh.expire_at ? new Date(sh.expire_at).toLocaleString('id-ID') : '–';
+          listBox.appendChild(h('div', { class: 'sp-shop-row' },
+            h('div', { class: 'sp-shop-meta' },
+              h('b', { text: (sh.shop_name || 'Shop #' + sh.shop_id) + ' (ID: ' + sh.shop_id + ')' }),
+              h('small', { text: 'Env: ' + (sh.env || 'sandbox').toUpperCase() + ' • Region: ' + (sh.region || 'ID') + ' • Token s/d ' + expTxt })
+            ),
+            h('div', { style: 'display:flex;gap:6px' },
+              h('button', { type: 'button', class: 'btn', disabled: isRev, onclick: function () { hy.refreshShopeeShop(sh.shop_id).then(function () { loadShopee(true); }).catch(function (e) { setBanner(e.message, true); }); } }, 'Refresh Token'),
+              h('button', { type: 'button', class: 'btn', disabled: isRev, onclick: function () { hy.disconnectShopeeShop(sh.shop_id).then(function () { loadShopee(true); }).catch(function (e) { setBanner(e.message, true); }); } }, 'Putuskan')
+            )
+          ));
+        });
+      }
+      var p2 = h('section', { class: 'panel stack' },
+        h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Daftar Toko Terhubung (' + shops.length + ')' }), h('p', { class: 'p-sub', text: 'Token OAuth otomatis diperbarui oleh Worker sebelum masa berlaku habis.' }))),
+        listBox
+      );
+      r.cfgWrap.appendChild(p1);
+      r.cfgWrap.appendChild(p2);
+    }
+
+    function renderDataView(res) {
+      r.cfgWrap.hidden = true;
+      r.eqBox.hidden = false; r.minis.hidden = false; r.chPanel.hidden = false; r.tbPanel.hidden = false;
+      var items = res.items || [];
+      var s = res.summary || {};
+
+      if (state.fn === 'returns') {
+        var retTot = items.length;
+        var retAmt = items.reduce(function (t, x) { return t + Number(x.refund_amount || 0); }, 0);
+        var retQty = items.reduce(function (t, x) { return t + Number(x.qty || 0); }, 0);
+        var retAcc = items.filter(function (x) { return /ACCEPT|COMPLET|REFUND_PAID/i.test(x.status || ''); }).length;
+        var retDisp = items.filter(function (x) { return /JUDG|DISPUTE/i.test(x.status || ''); }).length;
+        var retProc = items.filter(function (x) { return /REQUEST|PROCESS|LOGISTICS/i.test(x.status || ''); }).length;
+        setTile(pg, 'S1', 'Total Permintaan Return', f0(retTot) + ' kasus', 'Total ' + f0(retQty) + ' unit • Accepted: ' + f0(retAcc));
+        setTile(pg, 'S2', 'Estimasi Nilai Refund', rpShort(retAmt), rpFull(retAmt));
+        setTile(pg, 'S3', 'Dalam Proses / Dispute', f0(retProc + retDisp), 'Dispute: ' + f0(retDisp) + ' • Ditutup/Closed: ' + f0(Math.max(0, retTot - retAcc - retProc - retDisp)));
+        clear(r.minis);
+        [
+          ['Kasus Selesai (Accepted)', f0(retAcc)],
+          ['Sedang Diproses', f0(retProc)],
+          ['Dispute Aktif', f0(retDisp)],
+          ['Rata-rata Refund / Kasus', rpFull(retTot ? retAmt / retTot : 0)]
+        ].forEach(function (m) { r.minis.appendChild(h('div', null, h('dt', { text: m[0] }), h('dd', { text: m[1] }))); });
+
+        // Agregasi per hari
+        var byDay = {}, dayList = [];
+        items.forEach(function (it) {
+          var k = it.date || it.create_date || '2026-12-01';
+          if (!byDay[k]) byDay[k] = { d: dayList.length + 1, date: k, cnt: 0, val: 0 };
+          byDay[k].cnt += 1; byDay[k].val += Number(it.refund_amount || 0);
+          if (dayList.indexOf(byDay[k]) < 0) dayList.push(byDay[k]);
+        });
+        dayList.sort(function (a, b) { return a.date.localeCompare(b.date); });
+        dayList.forEach(function (x, idx) { x.d = idx + 1; });
+        var dMap = {}; dayList.forEach(function (x) { dMap[x.d] = x; });
+        var maxV = Math.max.apply(null, dayList.map(function (x) { return x.val; }).concat([10000]));
+        r.chHead.textContent = 'Grafik Return & Refund Harian';
+        r.chSub.textContent = 'Nilai pengajuan refund dari /api/v2/returns/get_return_list (' + items.length + ' data).';
+        legend(r.chLeg, [{ color: 'var(--c-retur)', label: 'Nilai Refund' }]);
+        pg.redraws = [function () {
+          if (!dayList.length) { clear(r.chHost).textContent = 'Belum ada transaksi return di rentang tanggal ini.'; return; }
+          stackedChart(r.chHost, {
+            n: Math.max(dayList.length, 1), last: dayList.length, max: maxV, height: 220, fmtTick: rpShort, aria: 'Nilai refund return harian',
+            series: [{ color: 'var(--c-retur)', label: 'Refund', val: function (d) { return dMap[d] ? dMap[d].val : 0; } }],
+            tip: function (d) { var x = dMap[d]; if (!x) return null; return { title: x.date, rows: [{ color: 'var(--c-retur)', label: 'Nilai Refund', value: rpFull(x.val) }], foot: [{ label: 'Jumlah kasus', value: f0(x.cnt) }] }; }
+          });
+        }];
+        pg.draw();
+
+        r.tbHead.textContent = 'Daftar Return & Refund Shopee';
+        r.tbSub.textContent = 'Menampilkan ' + items.length + ' kasus return (' + state.days + ' hari terakhir).';
+        var tbody = h('tbody', null, items.map(function (it) {
+          return h('tr', null,
+            h('td', { text: it.date || it.create_date || '–' }),
+            h('td', { text: it.shop_name || ('Shop #' + it.shop_id) }),
+            h('td', { text: it.return_sn || '–' }),
+            h('td', { text: it.order_sn || '–' }),
+            h('td', { text: f0(it.qty || 1) + ' unit' }),
+            h('td', { text: it.reason || '–' }),
+            h('td', { text: it.status || '–' }),
+            h('td', { text: rpFull(it.refund_amount || 0) })
+          );
+        }));
+        clear(r.tbHost).appendChild(h('table', { class: 'wide' },
+          h('thead', null, h('tr', null, ['Tanggal', 'Toko', 'No. Return', 'No. Pesanan', 'Qty', 'Alasan', 'Status', 'Nominal Refund'].map(function (t) { return h('th', { text: t }); }))),
+          tbody
+        ));
+      } else if (state.fn === 'ads') {
+        var bTotal = items.reduce(function (t, x) { return t + Number(x.expense || 0); }, 0);
+        var oTotal = items.reduce(function (t, x) { return t + Number(x.broad_gmv || 0); }, 0);
+        var impTot = items.reduce(function (t, x) { return t + Number(x.impression || x.impressions || 0); }, 0);
+        var clkTot = items.reduce(function (t, x) { return t + Number(x.clicks || 0); }, 0);
+        var ordTot = items.reduce(function (t, x) { return t + Number(x.orders || 0); }, 0);
+        var roasAll = bTotal > 0 ? oTotal / bTotal : 0;
+        var ctrAll = impTot > 0 ? (clkTot / impTot) * 100 : 0;
+        var cacVal = oTotal > 0 ? bTotal / oTotal : null;
+        setTile(pg, 'S1', 'Biaya Iklan Shopee', rpShort(bTotal), rpFull(bTotal));
+        setTile(pg, 'S2', 'Omzet Iklan (Direct+Broad)', rpShort(oTotal), rpFull(oTotal));
+        setTile(pg, 'S3', 'CAC / ROAS Iklan', pct(cacVal), 'ROAS: ' + (roasAll ? f2(roasAll) + 'x' : '–'));
+        clear(r.minis);
+        [
+          ['Impresi Iklan', f0(impTot)],
+          ['Total Klik', f0(clkTot)],
+          ['CTR Rata-rata', f2(ctrAll) + '%'],
+          ['Pesanan dari Iklan', f0(ordTot)]
+        ].forEach(function (m) { r.minis.appendChild(h('div', null, h('dt', { text: m[0] }), h('dd', { text: m[1] }))); });
+
+        var dList = items.slice().sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+        var aMap = {}; dList.forEach(function (x, i) { x._d = i + 1; aMap[x._d] = x; });
+        var maxA = Math.max.apply(null, dList.map(function (x) { return Math.max(x.expense || 0, x.broad_gmv || 0); }).concat([10000]));
+        r.chHead.textContent = 'Grafik Harian Biaya vs Omzet Iklan';
+        r.chSub.textContent = 'Performa harian dari /api/v2/ads/get_all_cpc_ads_daily_performance.';
+        legend(r.chLeg, [{ color: 'var(--c-iklan)', label: 'Biaya Iklan' }, { color: 'var(--c-bersih)', label: 'Omzet Iklan' }]);
+        pg.redraws = [function () {
+          if (!dList.length) { clear(r.chHost).textContent = 'Belum ada data harian iklan Shopee.'; return; }
+          lineChart(r.chHost, {
+            n: dList.length, last: dList.length, max: maxA, height: 220, fmtTick: rpShort, aria: 'Biaya dan omzet iklan Shopee',
+            lines: [
+              { color: 'var(--c-iklan)', value: function (d) { return aMap[d] ? aMap[d].expense : null; } },
+              { color: 'var(--c-bersih)', value: function (d) { return aMap[d] ? aMap[d].broad_gmv : null; } }
+            ],
+            has: function (d) { return !!aMap[d]; },
+            tip: function (d) { var x = aMap[d]; return { title: x.date, rows: [{ color: 'var(--c-iklan)', label: 'Biaya Iklan', value: rpFull(x.expense) }, { color: 'var(--c-bersih)', label: 'Omzet Iklan', value: rpFull(x.broad_gmv) }], foot: [{ label: 'Pesanan', value: f0(x.orders || 0) }] }; }
+          });
+        }];
+        pg.draw();
+
+        r.tbHead.textContent = 'Rincian Harian Iklan Shopee';
+        r.tbSub.textContent = 'Klik Muat ulang untuk menyinkronkan angka terbaru.';
+        var atBody = h('tbody', null, items.map(function (it) {
+          var roas = it.expense > 0 ? (it.broad_gmv / it.expense) : 0;
+          return h('tr', null,
+            h('td', { text: it.date || '–' }),
+            h('td', { text: it.shop_name || 'Shopee' }),
+            h('td', { text: f0(it.impression || it.impressions || 0) }),
+            h('td', { text: f0(it.clicks || 0) }),
+            h('td', { text: f0(it.orders || 0) }),
+            h('td', { text: rpFull(it.expense || 0) }),
+            h('td', { text: rpFull(it.broad_gmv || 0) }),
+            h('td', { text: f2(roas) + 'x' })
+          );
+        }));
+        clear(r.tbHost).appendChild(h('table', { class: 'wide' },
+          h('thead', null, h('tr', null, ['Tanggal', 'Toko', 'Impresi', 'Klik', 'Pesanan', 'Biaya Iklan', 'Omzet Iklan', 'ROAS'].map(function (t) { return h('th', { text: t }); }))),
+          atBody
+        ));
+      } else {
+        // livestream
+        var lSess = items.length;
+        var lView = items.reduce(function (t, x) { return t + Number(x.viewers || 0); }, 0);
+        var lLikes = items.reduce(function (t, x) { return t + Number(x.likes || 0); }, 0);
+        var lOrd = items.reduce(function (t, x) { return t + Number(x.orders || 0); }, 0);
+        var lGmv = items.reduce(function (t, x) { return t + Number(x.gmv || 0); }, 0);
+        var aov = lOrd > 0 ? lGmv / lOrd : 0;
+        setTile(pg, 'S1', 'Total Sesi Live', f0(lSess) + ' sesi', 'Total penonton: ' + f0(lView));
+        setTile(pg, 'S2', 'Penjualan Live Streaming', rpShort(lGmv), rpFull(lGmv));
+        setTile(pg, 'S3', 'Rata-rata Order (AOV)', rpShort(aov), f0(lOrd) + ' pesanan live • ' + f0(lLikes) + ' suka');
+        clear(r.minis);
+        [
+          ['Total Penonton', f0(lView)],
+          ['Pesanan Live', f0(lOrd)],
+          ['Total Suka (Likes)', f0(lLikes)],
+          ['Rata-rata GMV / Sesi', rpShort(lSess ? lGmv / lSess : 0)]
+        ].forEach(function (m) { r.minis.appendChild(h('div', null, h('dt', { text: m[0] }), h('dd', { text: m[1] }))); });
+
+        var lList = items.slice().sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+        var lMap = {}; lList.forEach(function (x, i) { x._d = i + 1; lMap[x._d] = x; });
+        var maxL = Math.max.apply(null, lList.map(function (x) { return x.gmv || 0; }).concat([10000]));
+        r.chHead.textContent = 'Grafik Penjualan Sesi Live Streaming';
+        r.chSub.textContent = 'GMV per sesi live Shopee (' + items.length + ' sesi).';
+        legend(r.chLeg, [{ color: 'var(--c-bersih)', label: 'GMV Live' }]);
+        pg.redraws = [function () {
+          if (!lList.length) { clear(r.chHost).textContent = 'Belum ada sesi live.'; return; }
+          stackedChart(r.chHost, {
+            n: lList.length, last: lList.length, max: maxL, height: 220, fmtTick: rpShort, aria: 'GMV Live Streaming',
+            series: [{ color: 'var(--c-bersih)', label: 'GMV Live', val: function (d) { return lMap[d] ? lMap[d].gmv : 0; } }],
+            tip: function (d) { var x = lMap[d]; if (!x) return null; return { title: x.date + ' • ' + x.title, rows: [{ color: 'var(--c-bersih)', label: 'Penjualan Live', value: rpFull(x.gmv) }], foot: [{ label: 'Penonton', value: f0(x.viewers) }, { label: 'Pesanan', value: f0(x.orders) }] }; }
+          });
+        }];
+        pg.draw();
+
+        r.tbHead.textContent = 'Daftar Sesi Live Streaming';
+        r.tbSub.textContent = 'Menampilkan metrik penonton, likes, pesanan, dan GMV per sesi.';
+        var ltBody = h('tbody', null, items.map(function (it) {
+          return h('tr', null,
+            h('td', { text: it.date || '–' }),
+            h('td', { text: it.shop_name || 'Shopee' }),
+            h('td', { text: it.session_id || '–' }),
+            h('td', { text: it.title || '–' }),
+            h('td', { text: f0(it.viewers || 0) }),
+            h('td', { text: f0(it.likes || 0) }),
+            h('td', { text: f0(it.orders || 0) }),
+            h('td', { text: it.status || 'ENDED' }),
+            h('td', { text: rpFull(it.gmv || 0) })
+          );
+        }));
+        clear(r.tbHost).appendChild(h('table', { class: 'wide' },
+          h('thead', null, h('tr', null, ['Tanggal', 'Toko', 'ID Sesi', 'Judul Sesi', 'Penonton', 'Likes', 'Pesanan', 'Status', 'GMV Live'].map(function (t) { return h('th', { text: t }); }))),
+          ltBody
+        ));
+      }
+    }
+
+    function loadShopee(force) {
+      var hy = window.ZymunoHybrid;
+      if (!hy || !hy.getSession()) return;
+      if (state.loading && !force) return;
+      state.loading = true;
+      r.sub.textContent = 'Integrasi Shopee Open Platform API v2 — pilih fungsi dari dropdown di bawah (Data Return, Data Iklan, Live Streaming, atau Koneksi Toko).';
+      r.content.hidden = false;
+      r.error.hidden = true;
+      r.empty.hidden = true;
+      r.fnSel.value = state.fn;
+      r.daysSel.value = String(state.days);
+      var isRev = hy.isReviewerRole();
+      if (isRev) state.demo = true;
+      r.demoBtn.hidden = isRev;
+      r.demoBtn.textContent = state.demo ? 'Kembali ke Live API' : 'Preview Demo';
+
+      Promise.all([hy.getShopeeConfig(), hy.getShopeeShops()]).then(function (meta) {
+        state.cfg = meta[0];
+        state.shops = (meta[1] && meta[1].shops) || [];
+        var demoList = state.shops.length ? state.shops : [
+          { shop_id: '9001001', shop_name: 'Zymuno.id', env: 'sandbox' },
+          { shop_id: '9001002', shop_name: 'Zymuno Fit', env: 'sandbox' }
+        ];
+        populateShops(demoList);
+        var useDemo = isRev || state.demo || state.shops.length === 0;
+        r.modeBadge.textContent = isRev ? 'Reviewer Sandbox' : (useDemo ? 'Sandbox Demo' : (state.cfg.envMode === 'live' ? 'Live API' : 'Sandbox Live'));
+        r.modeBadge.className = 'sp-badge ' + (useDemo ? 'demo' : 'live');
+        r.stamp.textContent = 'Diperbarui ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+
+        if (state.fn === 'connect') {
+          state.loading = false;
+          setStatus(pg, !state.cfg.hasPartnerKey, 'Kelola koneksi OAuth Shopee Seller & Partner Key (' + (state.cfg.envMode || 'sandbox').toUpperCase() + ').');
+          setBanner(state.msg, state.msgErr);
+          renderConnectView();
+          return;
+        }
+        return hy.fetchShopeeData({ fn: state.fn, shop_id: state.shopId, days: state.days, demo: useDemo }).then(function (res) {
+          state.loading = false;
+          state.lastData = res;
+          var warns = res.warnings || [];
+          setStatus(pg, warns.length > 0, (res.isDemo ? 'Menampilkan data simulasi Sandbox • ' : 'Terhubung ke API Shopee • ') + (warns[0] || ('Fungsi aktif: ' + r.fnSel.options[r.fnSel.selectedIndex].text)));
+          setBanner(warns.join(' ') || state.msg, false);
+          renderDataView(res);
+        });
+      }).catch(function (err) {
+        state.loading = false;
+        setStatus(pg, true, 'Gagal memuat API Shopee: ' + (err && err.message ? err.message : String(err)));
+        setBanner(err && err.message ? err.message : String(err), true);
+      });
+    }
+
+    pg.draw = function () { pg.redraws.forEach(function (fn) { fn(); }); };
+    pg.render = function () {
+      if (!state.lastData && !state.cfg) loadShopee(false);
+      else if (state.fn === 'connect') renderConnectView();
+      else if (state.lastData) renderDataView(state.lastData);
+    };
+    pg.setNoticeFromRedirect = function (txt, isErr) {
+      state.msg = txt; state.msgErr = !!isErr; state.fn = 'connect';
+      loadShopee(true);
+    };
+    return pg;
+  })();
+  pages['shopee-api'] = shopeeApiPage;
+
 
   /* ================= navigasi dan muat data ================= */
   var NAV = [
     { id: 'overview', name: 'Overview', icon: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>' },
     { id: 'marketplace', name: 'Marketplace', icon: '<path d="M5 8h14l-1 12H6L5 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>' },
     { id: 'iklan', name: 'Iklan', icon: '<path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>' },
+    { id: 'shopee-api', name: 'API Shopee', icon: '<path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/>' },
     { id: 'tinjauan', name: 'Tinjauan Produk', icon: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>' },
     { id: 'varian', name: 'Data Varian', icon: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/>' },
     { id: 'akuisisi', name: 'Akuisisi', icon: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>' },
@@ -4742,10 +5211,11 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
     });
   }
   function renderCurrent() {
-    if (DATA && pages[currentPage]) pages[currentPage].render();
+    if ((DATA || currentPage === 'shopee-api') && pages[currentPage]) pages[currentPage].render();
   }
   function go(id) {
     currentPage = id;
+    if (id === 'shopee-api') { var f = $('#fatal'); if (f) f.hidden = true; }
     Object.keys(pages).forEach(function (k) { pages[k].el.hidden = k !== id; });
     document.querySelectorAll('#nav button').forEach(function (b) {
       if (b.getAttribute('data-p') === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -4764,7 +5234,7 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
       $('#boot').hidden = true;
       document.body.classList.remove('busy');
       var modeLbl = $('#hy-mode-lbl');
-      if (modeLbl) modeLbl.textContent = payload && payload.sourceMode === 'sheet-fallback' ? 'Sheet' : 'GAS';
+      if (modeLbl) modeLbl.textContent = payload && payload.sourceMode === 'sandbox-demo' ? 'Demo' : (payload && payload.sourceMode === 'sheet-fallback' ? 'Sheet' : 'GAS');
       renderCurrent();
     };
     var fail = function (err) {
@@ -4851,10 +5321,27 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
     });
   })();
 
+  var navBuilt = false;
   function init() {
-    buildNav();
-    var start = (location.hash || '').slice(1);
+    if (!navBuilt) {
+      buildNav();
+      navBuilt = true;
+    }
+    var params = new URLSearchParams(location.search || (location.hash.indexOf('?') >= 0 ? '?' + location.hash.split('?')[1] : ''));
+    var spConnected = params.get('shopee_connected');
+    var spShop = params.get('shop_id');
+    var spErr = params.get('shopee_error');
+    var start = (location.hash || '').slice(1).split('?')[0];
+    if (spConnected || spErr) start = 'shopee-api';
     go(NAV.some(function (p) { return p.id === start; }) ? start : 'overview');
+    if (spConnected && pages['shopee-api'] && pages['shopee-api'].setNoticeFromRedirect) {
+      pages['shopee-api'].setNoticeFromRedirect('Toko Shopee #' + (spShop || '') + ' berhasil dihubungkan via OAuth!', false);
+      try { history.replaceState(null, '', location.pathname + '#shopee-api'); } catch (e) {}
+    } else if (spErr && pages['shopee-api'] && pages['shopee-api'].setNoticeFromRedirect) {
+      pages['shopee-api'].setNoticeFromRedirect('OAuth Shopee gagal: ' + spErr, true);
+      try { history.replaceState(null, '', location.pathname + '#shopee-api'); } catch (e) {}
+    }
+
     var raf = null, wasCompact = compact();
     if (window.ResizeObserver) {
       new ResizeObserver(function () {
@@ -4872,14 +5359,88 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
       DATA.errors = DATA.errors || {};
       $('#boot').hidden = true;
       var modeLbl = $('#hy-mode-lbl');
-      if (modeLbl) modeLbl.textContent = cached.sourceMode === 'sheet-fallback' ? 'Sheet' : 'GAS';
+      if (modeLbl) modeLbl.textContent = cached.sourceMode === 'sandbox-demo' ? 'Demo' : (cached.sourceMode === 'sheet-fallback' ? 'Sheet' : 'GAS');
       renderCurrent();
       load(false, false, true);
     } else {
       load(false, false, false);
     }
   }
-  init();
+
+  (function setupAuthGate() {
+    var hy = window.ZymunoHybrid;
+    var back = $('#hy-auth-back'), form = $('#hy-auth-form'), errEl = $('#hy-auth-err');
+    var inUser = $('#hy-auth-user'), inPass = $('#hy-auth-pass'), subBtn = $('#hy-auth-submit');
+    var userBox = $('#hy-user-box'), userNm = $('#hy-user-name'), userRl = $('#hy-user-role');
+    var logoutBtn = $('#hy-logout-btn'), cfgBtn = $('#hy-cfg-btn');
+
+    function applySessionUI(sess) {
+      var u = sess && sess.user;
+      if (!u) {
+        if (back) back.hidden = false;
+        if (userBox) userBox.hidden = true;
+        if (logoutBtn) logoutBtn.hidden = true;
+        return;
+      }
+      if (back) back.hidden = true;
+      if (userBox) userBox.hidden = false;
+      if (logoutBtn) logoutBtn.hidden = false;
+      if (userNm) userNm.textContent = u.displayName || u.username;
+      if (userRl) userRl.textContent = u.role === 'reviewer' ? 'Shopee Reviewer (Sandbox)' : 'PT Ethos Admin';
+      if (cfgBtn) cfgBtn.hidden = u.role === 'reviewer';
+    }
+
+    if (!hy || !hy.getSession) { applySessionUI({ user: { displayName: 'GAS User', role: 'admin' } }); init(); return; }
+
+    var existing = hy.getSession();
+    if (existing) {
+      applySessionUI(existing);
+      init();
+      hy.verifySession().then(function (v) {
+        if (!v) { applySessionUI(null); }
+        else { applySessionUI(v); }
+      });
+    } else {
+      applySessionUI(null);
+      if (inUser) inUser.focus();
+    }
+
+    window.addEventListener('zymuno:unauthorized', function () {
+      DATA = null;
+      applySessionUI(null);
+    });
+
+    if (logoutBtn) {
+      logoutBtn.addEventListener('click', function () {
+        hy.logout();
+        DATA = null;
+        location.reload();
+      });
+    }
+
+    if (form) {
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (errEl) errEl.hidden = true;
+        subBtn.disabled = true;
+        subBtn.textContent = 'Memeriksa akun...';
+        hy.login(inUser.value, inPass.value).then(function (sess) {
+          subBtn.disabled = false;
+          subBtn.textContent = 'Masuk ke Dashboard';
+          inPass.value = '';
+          applySessionUI(sess);
+          init();
+        }).catch(function (err) {
+          subBtn.disabled = false;
+          subBtn.textContent = 'Masuk ke Dashboard';
+          if (errEl) {
+            errEl.textContent = err && err.message ? err.message : 'Login gagal.';
+            errEl.hidden = false;
+          }
+        });
+      });
+    }
+  })();
 
 })();
 </script>

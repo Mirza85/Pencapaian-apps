@@ -354,6 +354,300 @@
     return readJson(STORAGE_KEYS.TINJAUAN_LOGS, []);
   }
 
+  // Auth & Shopee API Gateway (Cloudflare Worker /api/*)
+  const AUTH_KEY = 'zymuno_auth_session_v1';
+  const REVIEWER_EVAL_KEY = 'zymuno_reviewer_eval_v1';
+
+  function getSession() {
+    try {
+      const raw = localStorage.getItem(AUTH_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.token || !parsed.user) return null;
+      if (parsed.user.exp && Date.now() > parsed.user.exp) {
+        localStorage.removeItem(AUTH_KEY);
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function setSession(session) {
+    try {
+      if (session) localStorage.setItem(AUTH_KEY, JSON.stringify(session));
+      else localStorage.removeItem(AUTH_KEY);
+    } catch {}
+  }
+
+  function isReviewerRole() {
+    const s = getSession();
+    return Boolean(s && s.user && s.user.role === 'reviewer');
+  }
+
+  async function apiJson(path, opts) {
+    const sess = getSession();
+    const headers = Object.assign(
+      { 'Content-Type': 'application/json' },
+      (opts && opts.headers) || {}
+    );
+    if (sess && sess.token) {
+      headers.Authorization = 'Bearer ' + sess.token;
+    }
+    const res = await fetch(path, Object.assign({}, opts || {}, { headers }));
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (res.status === 401 && sess) {
+      setSession(null);
+      window.dispatchEvent(new CustomEvent('zymuno:unauthorized'));
+    }
+    if (!res.ok || (data && data.ok === false)) {
+      throw new Error((data && data.error) || 'HTTP ' + res.status);
+    }
+    return data || {};
+  }
+
+  async function login(username, password) {
+    const res = await apiJson('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: String(username || '').trim(), password: String(password || '') }),
+    });
+    const session = { token: res.token, user: res.user };
+    setSession(session);
+    return session;
+  }
+
+  async function verifySession() {
+    const sess = getSession();
+    if (!sess) return null;
+    try {
+      const res = await apiJson('/api/auth/session', { method: 'GET' });
+      const updated = { token: sess.token, user: res.user };
+      setSession(updated);
+      return updated;
+    } catch {
+      setSession(null);
+      return null;
+    }
+  }
+
+  function logout() {
+    setSession(null);
+  }
+
+  function buildReviewerDemoData() {
+    const buildMonthDays = (year, monthIdx, dim, lastDay, mult) => {
+      const days = [];
+      for (let d = 1; d <= lastDay; d++) {
+        const w = (d % 7 === 0 || d % 7 === 6) ? 1.15 : 0.96;
+        const shOmz = Math.round((4200000 + d * 85000) * mult * w);
+        const lzOmz = Math.round((1350000 + d * 24000) * mult * w);
+        const totOmz = shOmz + lzOmz;
+        const shCls = Math.round(shOmz / 195000);
+        const lzCls = Math.round(lzOmz / 195000);
+        const shBot = Math.round(shCls * 1.45);
+        const lzBot = Math.round(lzCls * 1.38);
+        const shRet = Math.round(shOmz * 0.025);
+        const lzRet = Math.round(lzOmz * 0.032);
+        const totRet = shRet + lzRet;
+        const shIklan = Math.round(shOmz * 0.11);
+        const lzIklan = Math.round(lzOmz * 0.09);
+        const shPlat = Math.round(shOmz * 0.075);
+        const lzPlat = Math.round(lzOmz * 0.068);
+        const shNon = Math.round(shOmz * 0.018);
+        const lzNon = Math.round(lzOmz * 0.015);
+        const shB = shIklan + shPlat + shNon;
+        const lzB = lzIklan + lzPlat + lzNon;
+        const makeCh = (cls, bot, go, rv, ik, pl, ni, b) => [
+          cls, bot, go,
+          Math.max(0, cls - Math.round(cls * 0.02)),
+          Math.max(0, bot - Math.round(bot * 0.02)),
+          go - rv,
+          ik, pl, ni, b,
+          Math.round(cls * 0.02), Math.round(bot * 0.02), rv,
+        ];
+        days.push([
+          d,
+          makeCh(shCls + lzCls, shBot + lzBot, totOmz, totRet, shIklan + lzIklan, shPlat + lzPlat, shNon + lzNon, shB + lzB),
+          makeCh(shCls, shBot, shOmz, shRet, shIklan, shPlat, shNon, shB),
+          makeCh(lzCls, lzBot, lzOmz, lzRet, lzIklan, lzPlat, lzNon, lzB),
+        ]);
+      }
+      return days;
+    };
+
+    const mkAkRows = (lastDay, factor) => {
+      const rows = [];
+      for (let d = 1; d <= lastDay; d++) {
+        const iklan = Math.round((850000 + d * 18000) * factor);
+        const non = Math.round(iklan * 0.14);
+        const gOmz = Math.round(iklan * 3.1);
+        const nOmz = Math.round(gOmz * 0.96);
+        const lead = Math.round(iklan / 11500);
+        const cls = Math.max(1, Math.round(lead * 0.42));
+        const bot = Math.round(cls * 1.45);
+        rows.push([d, iklan, iklan, non, gOmz, nOmz, lead, cls, bot, 0, 0]);
+      }
+      return rows;
+    };
+
+    const mkCrmRows = (lastDay, factor) => {
+      const rows = [];
+      for (let d = 1; d <= lastDay; d++) {
+        const cls = Math.max(1, Math.round((8 + (d % 5)) * factor));
+        const bot = Math.round(cls * 1.6);
+        const omz = bot * 145000;
+        const biaya = Math.round(omz * 0.075);
+        rows.push([d, cls, bot, omz, biaya]);
+      }
+      return rows;
+    };
+
+    const stores = [
+      { id: 'sandbox_s1', name: 'Sandbox Demo Store ID', kanal: 'shopee', status: 'Mall' },
+      { id: 'sandbox_s2', name: 'Sandbox Demo Outlet', kanal: 'shopee', status: 'Non Mall' },
+    ];
+
+    const mkIklanStore = (lastDay, mult) => {
+      const rows = [];
+      for (let d = 1; d <= lastDay; d++) {
+        const bKw = Math.round((240000 + d * 6000) * mult);
+        const bLv = Math.round((155000 + d * 4200) * mult);
+        const sub = -Math.round((bKw + bLv) * 0.08);
+        const oKw = Math.round(bKw * 6.4);
+        const oLv = Math.round(bLv * 5.8);
+        rows.push([d, bKw, bLv, sub, oKw, oLv]);
+      }
+      return rows;
+    };
+
+    const mkVarStore = (lastDay, mult) => {
+      const rows = [];
+      for (let d = 1; d <= lastDay; d++) {
+        const bE = Math.round(180000 * mult), oE = Math.round(920000 * mult), pE = Math.max(1, Math.round(5 * mult));
+        const bM = Math.round(95000 * mult), oM = Math.round(510000 * mult), pM = Math.max(1, Math.round(3 * mult));
+        const bF = Math.round(125000 * mult), oF = Math.round(690000 * mult), pF = Math.max(1, Math.round(4 * mult));
+        rows.push([d, bE, oE, pE, bM, oM, pM, bF, oF, pF]);
+      }
+      return rows;
+    };
+
+    return {
+      version: 3,
+      sourceMode: 'sandbox-demo',
+      generatedAt: new Date().toISOString(),
+      errors: {},
+      marketplace: {
+        fields: ['gClosing', 'gBotol', 'gOmzet', 'nClosing', 'nBotol', 'nOmzet', 'iklan', 'platform', 'nonIklan', 'biaya', 'rPaket', 'rBotol', 'rValue'],
+        channels: ['total', 'shopee', 'lazada'],
+        generatedAt: new Date().toISOString(),
+        months: [
+          { key: '2026-12', label: 'Desember 2026 (Sandbox Demo)', year: 2026, month: 12, daysInMonth: 31, lastDay: 15, breakdown: true, warnings: ['Mode Reviewer Shopee Go-Live: Data yang tampil adalah data simulasi Sandbox (bukan data live internal).'], days: buildMonthDays(2026, 11, 31, 15, 1.0) },
+          { key: '2026-11', label: 'November 2026 (Sandbox Demo)', year: 2026, month: 11, daysInMonth: 30, lastDay: 30, breakdown: true, warnings: [], days: buildMonthDays(2026, 10, 30, 30, 0.92) },
+        ],
+      },
+      akuisisi: {
+        fields: ['biaya', 'iklan', 'nonIklan', 'gOmzet', 'nOmzet', 'lead', 'closing', 'botol', 'rPaket', 'rBotol'],
+        variants: [{ key: 'essential', label: 'Essential' }, { key: 'men', label: 'For Men' }, { key: 'femme', label: 'For Femme' }],
+        includesNonIklan: false,
+        warnings: [],
+        months: [
+          { key: '2026-12', label: 'Desember 2026', year: 2026, month: 12, daysInMonth: 31, lastDay: 15, lastAnyDay: 15, warnings: [], variants: { essential: mkAkRows(15, 1.0), men: mkAkRows(15, 0.55), femme: mkAkRows(15, 0.72) } },
+          { key: '2026-11', label: 'November 2026', year: 2026, month: 11, daysInMonth: 30, lastDay: 30, lastAnyDay: 30, warnings: [], variants: { essential: mkAkRows(30, 0.94), men: mkAkRows(30, 0.52), femme: mkAkRows(30, 0.68) } },
+        ],
+      },
+      crm: {
+        fields: ['closing', 'botol', 'omzet', 'biaya'],
+        variants: [{ key: 'essential', label: 'Essential' }, { key: 'men', label: 'For Men' }, { key: 'femme', label: 'For Femme' }],
+        warnings: [],
+        months: [
+          { key: '2026-12', label: 'Desember 2026', year: 2026, month: 12, daysInMonth: 31, lastDay: 15, lastAnyDay: 15, warnings: [], variants: { essential: mkCrmRows(15, 1.0), men: mkCrmRows(15, 0.5), femme: mkCrmRows(15, 0.7) } },
+          { key: '2026-11', label: 'November 2026', year: 2026, month: 11, daysInMonth: 30, lastDay: 30, lastAnyDay: 30, warnings: [], variants: { essential: mkCrmRows(30, 0.9), men: mkCrmRows(30, 0.48), femme: mkCrmRows(30, 0.66) } },
+        ],
+      },
+      iklan: {
+        stores: stores,
+        types: [{ key: 'keyword', label: 'Iklan Keyword' }, { key: 'live', label: 'Iklan Live' }],
+        months: [
+          { key: '2026-12', label: 'Desember 2026', year: 2026, month: 12, daysInMonth: 31, lastDay: 15, lastAnyDay: 15, warnings: [], stores: { sandbox_s1: mkIklanStore(15, 1.0), sandbox_s2: mkIklanStore(15, 0.6) } },
+          { key: '2026-11', label: 'November 2026', year: 2026, month: 11, daysInMonth: 30, lastDay: 30, lastAnyDay: 30, warnings: [], stores: { sandbox_s1: mkIklanStore(30, 0.9), sandbox_s2: mkIklanStore(30, 0.55) } },
+        ],
+      },
+      varian: {
+        stores: stores,
+        variants: ['essential', 'men', 'femme'],
+        months: [
+          { key: '2026-12', label: 'Desember 2026', year: 2026, month: 12, daysInMonth: 31, lastDay: 15, lastAnyDay: 15, warnings: [], stores: { sandbox_s1: mkVarStore(15, 1.0), sandbox_s2: mkVarStore(15, 0.65) } },
+          { key: '2026-11', label: 'November 2026', year: 2026, month: 11, daysInMonth: 30, lastDay: 30, lastAnyDay: 30, warnings: [], stores: { sandbox_s1: mkVarStore(30, 0.92), sandbox_s2: mkVarStore(30, 0.6) } },
+        ],
+      },
+      tinjauanProduk: [],
+      evaluasi: [],
+    };
+  }
+
+  const _origGetCachedData = getCachedData;
+  const _origGetAllData = getAllData;
+  const _origGetEvaluations = getEvaluations;
+  const _origSaveEvaluation = saveEvaluation;
+  const _origUploadTinjauanFile = uploadTinjauanFile;
+
+  function safeGetCachedData() {
+    if (!getSession() || isReviewerRole()) return null;
+    return _origGetCachedData();
+  }
+
+  async function safeGetAllData(force, usePublicFallback) {
+    if (isReviewerRole()) {
+      return buildReviewerDemoData();
+    }
+    return _origGetAllData(force, usePublicFallback);
+  }
+
+  async function safeGetEvaluations() {
+    if (isReviewerRole()) {
+      try { return JSON.parse(localStorage.getItem(REVIEWER_EVAL_KEY) || '[]'); } catch { return []; }
+    }
+    return _origGetEvaluations();
+  }
+
+  async function safeSaveEvaluation(ev) {
+    if (isReviewerRole()) {
+      const list = await safeGetEvaluations();
+      const item = Object.assign({ id: 'demo_' + Date.now() }, ev);
+      list.unshift(item);
+      localStorage.setItem(REVIEWER_EVAL_KEY, JSON.stringify(list));
+      return { ok: true, id: item.id, mode: 'reviewer-sandbox' };
+    }
+    return _origSaveEvaluation(ev);
+  }
+
+  async function safeUploadTinjauanFile(file, storeName, kanal) {
+    if (isReviewerRole()) {
+      return _origUploadTinjauanFile(file, storeName, kanal);
+    }
+    return _origUploadTinjauanFile(file, storeName, kanal);
+  }
+
+  function getShopeeConfig() { return apiJson('/api/shopee/config', { method: 'GET' }); }
+  function saveShopeeConfig(payload) { return apiJson('/api/shopee/config', { method: 'POST', body: JSON.stringify(payload) }); }
+  function getShopeeAuthUrl() { return apiJson('/api/shopee/auth-url', { method: 'GET' }); }
+  function getShopeeShops() { return apiJson('/api/shopee/shops', { method: 'GET' }); }
+  function disconnectShopeeShop(shopId) { return apiJson('/api/shopee/shops?shop_id=' + encodeURIComponent(shopId), { method: 'DELETE' }); }
+  function refreshShopeeShop(shopId) { return apiJson('/api/shopee/shops', { method: 'POST', body: JSON.stringify({ shop_id: shopId }) }); }
+  function fetchShopeeData(opts) {
+    const fn = (opts && opts.fn) || 'returns';
+    const shopId = (opts && opts.shop_id) || 'all';
+    const days = (opts && opts.days) || 30;
+    const demo = opts && opts.demo ? '1' : '0';
+    return apiJson('/api/shopee/data?fn=' + encodeURIComponent(fn) + '&shop_id=' + encodeURIComponent(shopId) + '&days=' + encodeURIComponent(days) + '&demo=' + demo, { method: 'GET' });
+  }
+
   // Register Service Worker + PWA install button
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
@@ -365,13 +659,26 @@
     DEFAULT_GAS_URL: DEFAULT_GAS_URL,
     getConfig: getConfig,
     setConfig: setConfig,
-    getCachedData: getCachedData,
-    getAllData: getAllData,
-    getEvaluations: getEvaluations,
-    saveEvaluation: saveEvaluation,
-    uploadTinjauanFile: uploadTinjauanFile,
+    getCachedData: safeGetCachedData,
+    getAllData: safeGetAllData,
+    getEvaluations: safeGetEvaluations,
+    saveEvaluation: safeSaveEvaluation,
+    uploadTinjauanFile: safeUploadTinjauanFile,
     getTinjauanLocal: getTinjauanLocal,
     getTinjauanLogs: getTinjauanLogs,
     pingAppsScript: pingAppsScript,
+    // Auth & Shopee API Gateway
+    getSession: getSession,
+    isReviewerRole: isReviewerRole,
+    login: login,
+    verifySession: verifySession,
+    logout: logout,
+    getShopeeConfig: getShopeeConfig,
+    saveShopeeConfig: saveShopeeConfig,
+    getShopeeAuthUrl: getShopeeAuthUrl,
+    getShopeeShops: getShopeeShops,
+    disconnectShopeeShop: disconnectShopeeShop,
+    refreshShopeeShop: refreshShopeeShop,
+    fetchShopeeData: fetchShopeeData,
   };
 })();

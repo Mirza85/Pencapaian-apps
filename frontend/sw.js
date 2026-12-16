@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zymuno-apps-v1';
+const CACHE_NAME = 'zymuno-apps-v2';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -35,8 +35,9 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Jangan cache request API Apps Script atau Google Sheets
+  // Jangan cache request API lokal Worker (/api/*), Apps Script, atau Google Sheets
   if (
+    (url.origin === self.location.origin && url.pathname.startsWith('/api/')) ||
     url.hostname.includes('script.google.com') ||
     url.hostname.includes('script.googleusercontent.com') ||
     url.hostname.includes('accounts.google.com') ||
