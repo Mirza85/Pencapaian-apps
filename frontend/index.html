@@ -4973,7 +4973,7 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
         });
         dayList.sort(function (a, b) { return a.date.localeCompare(b.date); });
         dayList.forEach(function (x, idx) { x.d = idx + 1; });
-        var dMap = {}; dayList.forEach(function (x) { dMap[x.d] = x; });
+        var dMap = {}, retByDay = {}; dayList.forEach(function (x) { dMap[x.d] = x; retByDay[x.d] = [x.val]; });
         var maxV = Math.max.apply(null, dayList.map(function (x) { return x.val; }).concat([10000]));
         r.chHead.textContent = 'Grafik Return & Refund Harian';
         r.chSub.textContent = 'Nilai pengajuan refund dari /api/v2/returns/get_return_list (' + items.length + ' data).';
@@ -4982,7 +4982,9 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
           if (!dayList.length) { clear(r.chHost).textContent = 'Belum ada transaksi return di rentang tanggal ini.'; return; }
           stackedChart(r.chHost, {
             n: Math.max(dayList.length, 1), last: dayList.length, max: maxV, height: 220, fmtTick: rpShort, aria: 'Nilai refund return harian',
-            series: [{ color: 'var(--c-retur)', label: 'Refund', val: function (d) { return dMap[d] ? dMap[d].val : 0; } }],
+            byDay: retByDay,
+            series: [{ color: 'var(--c-retur)', label: 'Refund' }],
+            has: function (d) { return !!dMap[d]; },
             tip: function (d) { var x = dMap[d]; if (!x) return null; return { title: x.date, rows: [{ color: 'var(--c-retur)', label: 'Nilai Refund', value: rpFull(x.val) }], foot: [{ label: 'Jumlah kasus', value: f0(x.cnt) }] }; }
           });
         }];
@@ -5085,7 +5087,7 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
         ].forEach(function (m) { r.minis.appendChild(h('div', null, h('dt', { text: m[0] }), h('dd', { text: m[1] }))); });
 
         var lList = items.slice().sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
-        var lMap = {}; lList.forEach(function (x, i) { x._d = i + 1; lMap[x._d] = x; });
+        var lMap = {}, lByDay = {}; lList.forEach(function (x, i) { x._d = i + 1; lMap[x._d] = x; lByDay[x._d] = [x.gmv || 0]; });
         var maxL = Math.max.apply(null, lList.map(function (x) { return x.gmv || 0; }).concat([10000]));
         r.chHead.textContent = 'Grafik Penjualan Sesi Live Streaming';
         r.chSub.textContent = 'GMV per sesi live Shopee (' + items.length + ' sesi).';
@@ -5094,7 +5096,9 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
           if (!lList.length) { clear(r.chHost).textContent = 'Belum ada sesi live.'; return; }
           stackedChart(r.chHost, {
             n: lList.length, last: lList.length, max: maxL, height: 220, fmtTick: rpShort, aria: 'GMV Live Streaming',
-            series: [{ color: 'var(--c-bersih)', label: 'GMV Live', val: function (d) { return lMap[d] ? lMap[d].gmv : 0; } }],
+            byDay: lByDay,
+            series: [{ color: 'var(--c-bersih)', label: 'GMV Live' }],
+            has: function (d) { return !!lMap[d]; },
             tip: function (d) { var x = lMap[d]; if (!x) return null; return { title: x.date + ' • ' + x.title, rows: [{ color: 'var(--c-bersih)', label: 'Penjualan Live', value: rpFull(x.gmv) }], foot: [{ label: 'Penonton', value: f0(x.viewers) }, { label: 'Pesanan', value: f0(x.orders) }] }; }
           });
         }];
@@ -5414,6 +5418,7 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
       logoutBtn.addEventListener('click', function () {
         hy.logout();
         DATA = null;
+        try { history.replaceState(null, '', '#overview'); } catch (e) {}
         location.reload();
       });
     }
