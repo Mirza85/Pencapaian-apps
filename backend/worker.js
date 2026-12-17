@@ -575,52 +575,75 @@ async function handleApi(request, url, env) {
           }
           seenRtn.forEach((v) => items.push(v));
         } else if (fn === 'ads') {
-          const startDate = new Date(fromSec * 1000).toISOString().slice(0, 10).split('-').reverse().join('-');
-          const endDate = new Date(nowSec * 1000).toISOString().slice(0, 10).split('-').reverse().join('-');
-          const res = await shopeeShopCall(
-            cfg,
-            shop,
-            '/api/v2/ads/get_all_cpc_ads_daily_performance',
-            'GET',
-            { start_date: startDate, end_date: endDate }
-          );
-          const rows = Array.isArray(res.response) ? res.response : [];
-          rows.forEach((row) => {
-            items.push({
-              shop_id: shop.shop_id,
-              shop_name: shop.shop_name,
-              date: row.date,
-              impression: Number(row.impression || 0),
-              clicks: Number(row.clicks || 0),
-              expense: Number(row.expense || 0),
-              direct_gmv: Number(row.direct_gmv || 0),
-              broad_gmv: Number(row.broad_gmv || 0),
-              orders: Number(row.broad_order || 0),
+          const seenAds = new Map();
+          const chunkSec = 27 * 86400; // Shopee Ads cap: max 1 calendar month per request
+          let winEnd = nowSec;
+          while (winEnd > fromSec) {
+            const winStart = Math.max(fromSec, winEnd - chunkSec);
+            const startDate = new Date(winStart * 1000).toISOString().slice(0, 10).split('-').reverse().join('-');
+            const endDate = new Date(winEnd * 1000).toISOString().slice(0, 10).split('-').reverse().join('-');
+            const res = await shopeeShopCall(
+              cfg,
+              shop,
+              '/api/v2/ads/get_all_cpc_ads_daily_performance',
+              'GET',
+              { start_date: startDate, end_date: endDate }
+            );
+            const rows = Array.isArray(res.response) ? res.response : [];
+            rows.forEach((row) => {
+              const rawDt = String(row.date || '');
+              const isoDt = /^\d{2}-\d{2}-\d{4}$/.test(rawDt)
+                ? rawDt.split('-').reverse().join('-')
+                : rawDt;
+              seenAds.set(`${shop.shop_id}|${isoDt}`, {
+                shop_id: shop.shop_id,
+                shop_name: shop.shop_name,
+                date: isoDt,
+                impression: Number(row.impression || 0),
+                clicks: Number(row.clicks || 0),
+                expense: Number(row.expense || 0),
+                direct_gmv: Number(row.direct_gmv || 0),
+                broad_gmv: Number(row.broad_gmv || 0),
+                orders: Number(row.broad_order || 0),
+              });
             });
-          });
+            winEnd = winStart - 86400;
+          }
+          Array.from(seenAds.values())
+            .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+            .forEach((v) => items.push(v));
         } else if (fn === 'livestream') {
-          const res = await shopeeShopCall(
-            cfg,
-            shop,
-            '/api/v2/livestream/get_session_list',
-            'GET',
-            { page_no: 1, page_size: 20 }
-          );
-          const rows = (res.response && (res.response.list || res.response.sessions)) || [];
-          rows.forEach((row) => {
-            items.push({
-              shop_id: shop.shop_id,
-              shop_name: shop.shop_name,
-              session_id: String(row.session_id || ''),
-              title: row.title || 'Shopee Live',
-              date: row.start_time ? new Date(row.start_time * 1000).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10),
-              viewers: Number(row.viewer_count || row.views || 0),
-              likes: Number(row.like_count || 0),
-              orders: Number(row.order_count || 0),
-              gmv: Number(row.gmv || 0),
-              status: row.status || 'ENDED',
+          try {
+            const res = await shopeeShopCall(
+              cfg,
+              shop,
+              '/api/v2/livestream/get_session_list',
+              'GET',
+              { page_no: 1, page_size: 20 }
+            );
+            const rows = (res.response && (res.response.list || res.response.sessions)) || [];
+            rows.forEach((row) => {
+              items.push({
+                shop_id: shop.shop_id,
+                shop_name: shop.shop_name,
+                session_id: String(row.session_id || ''),
+                title: row.title || 'Shopee Live',
+                date: row.start_time ? new Date(row.start_time * 1000).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10),
+                viewers: Number(row.viewer_count || row.views || 0),
+                likes: Number(row.like_count || 0),
+                orders: Number(row.order_count || 0),
+                gmv: Number(row.gmv || 0),
+                status: row.status || 'ENDED',
+              });
             });
-          });
+          } catch (liveErr) {
+            const msg = liveErr instanceof Error ? liveErr.message : String(liveErr);
+            if (liveErr && (liveErr.shopeeCode === 'error_not_found' || msg.includes('error_not_found'))) {
+              warnings.push(`${shop.shop_name}: Shopee Open API v2 tidak menyediakan daftar riwayat sesi Live massal per toko (endpoint Live hanya berbasis session_id / Shopee Partner Live). Klik "Preview Demo" untuk melihat simulasi UI Live.`);
+            } else {
+              throw liveErr;
+            }
+          }
         }
       } catch (err) {
         warnings.push(`${shop.shop_name}: ${err instanceof Error ? err.message : String(err)}`);
