@@ -537,6 +537,53 @@
       return rows;
     };
 
+    const mkDemoTp = (year, month, lastDay) => {
+      const recs = [];
+      const ym = year + '-' + (month < 10 ? '0' : '') + month;
+      for (let d = 1; d <= lastDay; d++) {
+        const dt = ym + '-' + (d < 10 ? '0' : '') + d;
+        const wave = (d % 7 === 0 || d % 7 === 6) ? 1.16 : 0.96;
+        stores.forEach((st, idx) => {
+          const factor = idx === 0 ? 1.0 : 0.58;
+          const visitors = Math.round((2400 + d * 65) * factor * wave);
+          const views = Math.round(visitors * 2.15);
+          const atc = Math.round(visitors * 0.14);
+          const buyers = Math.max(1, Math.round(visitors * 0.032));
+          const rev = buyers * 188000;
+          recs.push({
+            id: st.id + '|' + dt,
+            date: dt,
+            month: ym,
+            storeId: st.id,
+            storeName: st.name,
+            kanal: st.kanal,
+            pengunjungProduk: visitors,
+            halamanDilihat: views,
+            produkDikunjungi: Math.round(visitors * 1.35),
+            melihatTanpaMembeli: Math.round(visitors * 0.86),
+            tingkatTanpaMembeli: 0.86,
+            klikPencarian: Math.round(visitors * 0.28),
+            suka: Math.round(visitors * 0.05),
+            pengunjungKeranjang: atc,
+            produkKeranjang: Math.round(atc * 1.3),
+            tingkatKeranjang: 0.14,
+            pembeliDibuat: buyers,
+            produkDibuat: Math.round(buyers * 1.4),
+            skuDipesan: Math.round(buyers * 1.2),
+            penjualanDibuat: rev,
+            konversiDibuat: 0.032,
+            pembeliSiapDikirim: Math.max(1, Math.round(buyers * 0.92)),
+            produkSiapDikirim: Math.round(buyers * 1.3),
+            skuSiapDikirim: Math.round(buyers * 1.15),
+            penjualanSiapDikirim: Math.round(rev * 0.92),
+            konversiSiapDikirim: 0.029,
+            rasioSiapVsDibuat: 0.92,
+          });
+        });
+      }
+      return recs;
+    };
+
     return {
       version: 3,
       sourceMode: 'sandbox-demo',
@@ -586,7 +633,7 @@
           { key: '2026-11', label: 'November 2026', year: 2026, month: 11, daysInMonth: 30, lastDay: 30, lastAnyDay: 30, warnings: [], stores: { sandbox_s1: mkVarStore(30, 0.92), sandbox_s2: mkVarStore(30, 0.6) } },
         ],
       },
-      tinjauanProduk: [],
+      tinjauanProduk: mkDemoTp(2026, 11, 30).concat(mkDemoTp(2026, 12, 15)),
       evaluasi: [],
     };
   }
