@@ -1945,7 +1945,7 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
   /* ---------- varian ---------- */
   /* Baris sheet: [tgl, (biaya, omzet, pesanan) untuk tiap varian sesuai src.variants]. */
   function vrDay(src, m, stores, upTo) {
-    var V = src.variants, F = src.fields.length, by = {};
+    var V = src.variants, F = (src.fields && src.fields.length) || 3, by = {};
     stores.forEach(function (s) {
       (m.stores[s.id] || []).forEach(function (r) {
         var d = r[0];
@@ -5298,8 +5298,8 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
   var kontribusiPage = (function () {
     var pg = { id: 'kontribusi', nav: 'kontribusi', r: {}, redraws: [] };
     pg.el = h('section', { class: 'page', 'data-page': 'kontribusi', hidden: true });
-    var u0 = ui('kb');
-    u0.seg = u0.seg || 'daily';
+    var u0 = ui('kontribusi');
+    if (u0.seg !== 'daily' && u0.seg !== 'monthly') u0.seg = 'daily';
     u0.store = u0.store || 'all';
     u0.traf = u0.traf || 'pengunjungProduk';
     u0.variant = u0.variant || 'total';
@@ -5317,21 +5317,21 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
       extra: function (bar) {
         var r = pg.r;
         r.store = h('select', { class: 'sel', 'aria-label': 'Toko / Kanal Marketplace' });
-        r.store.addEventListener('change', function (e) { ui('kb').store = e.target.value; pg.render(); });
+        r.store.addEventListener('change', function (e) { ui('kontribusi').store = e.target.value; pg.render(); });
         r.chip = h('span', { class: 'chip' });
         r.traf = h('select', { class: 'sel', 'aria-label': 'Metrik trafik' },
           h('option', { value: 'pengunjungProduk', text: 'Trafik: Pengunjung Produk' }),
           h('option', { value: 'halamanDilihat', text: 'Trafik: Halaman Dilihat' }),
           h('option', { value: 'klikPencarian', text: 'Trafik: Klik Pencarian' })
         );
-        r.traf.addEventListener('change', function (e) { ui('kb').traf = e.target.value; pg.render(); });
+        r.traf.addEventListener('change', function (e) { ui('kontribusi').traf = e.target.value; pg.render(); });
         r.variant = h('select', { class: 'sel', 'aria-label': 'Varian Akuisisi dan CRM' },
           h('option', { value: 'total', text: 'Semua Varian (Acq/CRM)' }),
           h('option', { value: 'essential', text: 'Acq/CRM: Essential' }),
           h('option', { value: 'men', text: 'Acq/CRM: For Men' }),
           h('option', { value: 'femme', text: 'Acq/CRM: For Femme' })
         );
-        r.variant.addEventListener('change', function (e) { ui('kb').variant = e.target.value; pg.render(); });
+        r.variant.addEventListener('change', function (e) { ui('kontribusi').variant = e.target.value; pg.render(); });
         bar.appendChild(r.store);
         bar.appendChild(r.chip);
         bar.appendChild(r.traf);
@@ -5468,11 +5468,18 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
       }
       r.error.hidden = true; r.empty.hidden = true; r.content.hidden = false;
 
-      var u = ui('kb');
-      if (!months.some(function (m) { return m.key === u.month; })) u.month = months[0].key;
+      var u = ui('kontribusi');
+      if (u.seg !== 'daily' && u.seg !== 'monthly') u.seg = 'daily';
+      if (r.seg && r.seg.set) r.seg.set(u.seg);
+      var tpRecs = kbTpRecords();
+      if (!months.some(function (m) { return m.key === u.month; })) {
+        var tpSet = {};
+        tpRecs.forEach(function (x) { tpSet[String(x.month || x.date || '').slice(0, 7)] = true; });
+        var withTp = months.filter(function (m) { return tpSet[m.key]; })[0];
+        u.month = (withTp || months[0]).key;
+      }
       fillMonths(r.month, months, u.month);
 
-      var tpRecs = kbTpRecords();
       var storeSrc = kbStoreSource(tpRecs);
       u.store = validStoreKey(storeSrc, u.store);
       fillStoreSelect(r.store, storeSrc, u.store);

@@ -627,6 +627,7 @@
       },
       varian: {
         stores: stores,
+        fields: ['biaya', 'omzet', 'pesanan'],
         variants: ['essential', 'men', 'femme'],
         months: [
           { key: '2026-12', label: 'Desember 2026', year: 2026, month: 12, daysInMonth: 31, lastDay: 15, lastAnyDay: 15, warnings: [], stores: { sandbox_s1: mkVarStore(15, 1.0), sandbox_s2: mkVarStore(15, 0.65) } },
