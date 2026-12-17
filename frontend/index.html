@@ -4879,7 +4879,7 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
   var shopeeApiPage = (function () {
     var pg = { id: 'shopee-api', nav: 'shopee-api', r: {}, redraws: [] };
     pg.el = h('section', { class: 'page', 'data-page': 'shopee-api', hidden: true });
-    var state = { fn: 'returns', shopId: 'all', month: '', syncDays: 30, demo: false, loading: false, syncing: false, lastData: null, cfg: null, shops: null, msg: '', msgErr: false, upStatus: '', upErr: false };
+    var state = { fn: 'returns', shopId: 'all', month: '', syncDays: 30, demo: false, loading: false, seq: 0, syncing: false, lastData: null, cfg: null, shops: null, msg: '', msgErr: false, upStatus: '', upErr: false };
     var SP_MONTH_NAMES = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
     function fmtMonthYm(ym) {
       if (!ym || ym === 'all') return 'Semua Bulan';
@@ -5624,17 +5624,18 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
     function loadShopee(force) {
       var hy = window.ZymunoHybrid;
       if (!hy || !hy.getSession()) return;
-      if (state.loading && !force) return;
+      var mySeq = ++state.seq;
+      var reqFn = state.fn;
       state.loading = true;
       r.sub.textContent = 'Integrasi Shopee Open Platform API v2 + Arsip KV & Google Sheets (Opsi B) — pilih fungsi & filter bulan di bawah.';
       r.content.hidden = false;
       r.error.hidden = true;
       r.empty.hidden = true;
-      r.fnSel.value = state.fn;
+      r.fnSel.value = reqFn;
       r.syncDaysSel.value = String(state.syncDays);
       var isRev = hy.isReviewerRole();
       if (isRev) state.demo = true;
-      var showDataCtl = state.fn !== 'connect';
+      var showDataCtl = reqFn !== 'connect';
       r.monthSel.hidden = !showDataCtl;
       r.syncDaysSel.hidden = !showDataCtl || isRev || state.demo;
       r.syncBtn.hidden = !showDataCtl || isRev || state.demo;
@@ -5642,6 +5643,7 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
       r.demoBtn.textContent = state.demo ? 'Kembali ke Live API' : 'Preview Demo';
 
       Promise.all([hy.getShopeeConfig(), hy.getShopeeShops()]).then(function (meta) {
+        if (mySeq !== state.seq) return;
         state.cfg = meta[0];
         state.shops = (meta[1] && meta[1].shops) || [];
         var demoList = state.shops.length ? state.shops : [
@@ -5655,7 +5657,7 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
         r.syncDaysSel.hidden = !showDataCtl || useDemo;
         r.syncBtn.hidden = !showDataCtl || useDemo;
 
-        if (state.fn === 'connect') {
+        if (reqFn === 'connect') {
           state.loading = false;
           r.stamp.textContent = 'Diperbarui ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
           setStatus(pg, !state.cfg.hasPartnerKey, 'Kelola koneksi OAuth Shopee Seller & Partner Key (' + (state.cfg.envMode || 'sandbox').toUpperCase() + ').');
@@ -5664,7 +5666,8 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
           return;
         }
         renderMediaUploadPanel(isRev);
-        return hy.fetchShopeeData({ fn: state.fn, shop_id: state.shopId, month: state.month, days: state.syncDays, demo: useDemo }).then(function (res) {
+        return hy.fetchShopeeData({ fn: reqFn, shop_id: state.shopId, month: state.month, days: state.syncDays, demo: useDemo }).then(function (res) {
+          if (mySeq !== state.seq) return;
           state.loading = false;
           state.lastData = res;
           if (res.month) state.month = res.month;
@@ -5677,6 +5680,7 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
           renderDataView(res);
         });
       }).catch(function (err) {
+        if (mySeq !== state.seq) return;
         state.loading = false;
         setStatus(pg, true, 'Gagal memuat API Shopee: ' + (err && err.message ? err.message : String(err)));
         setBanner(err && err.message ? err.message : String(err), true);
