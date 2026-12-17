@@ -439,6 +439,177 @@ function mergeTinjauanRecords(existing, incoming) {
         map.set(r.id, r);
     return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date) || a.storeName.localeCompare(b.storeName));
 }
+function parseDurationMinutes(v) {
+    if (typeof v === 'number')
+        return Number.isFinite(v) ? Math.round(v * 10) / 10 : 0;
+    const s = String(v ?? '').trim();
+    if (!s)
+        return 0;
+    const hms = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (hms) {
+        const h = Number(hms[1]), m = Number(hms[2]), sec = Number(hms[3] || 0);
+        return Math.round((h * 60 + m + sec / 60) * 10) / 10;
+    }
+    return Math.round(parseFlexNumber(s) * 10) / 10;
+}
+async function parseShopeeMediaUploadFile(file, store, kind) {
+    const fn = kind === 'video' ? 'video' : 'livestream';
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(buf, { type: 'array', cellDates: false });
+    const sheetName = wb.SheetNames[0];
+    if (!sheetName) {
+        throw new Error('Workbook kosong / tidak memiliki sheet.');
+    }
+    const ws = wb.Sheets[sheetName];
+    const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
+    const LIVE_MATCHERS = [
+        ['date', /^(tanggal|date|waktu mulai|start time|periode|hari)$/i],
+        ['date', /(tanggal|start time|waktu mulai)/i],
+        ['session_id', /(session.?id|id sesi|live id)/i],
+        ['title', /(judul|title|nama sesi|livestream name|session name)/i],
+        ['duration_min', /(durasi|duration)/i],
+        ['peak_ccu', /(puncak|peak|ccu|bersamaan|concurrent)/i],
+        ['viewers', /(penonton|viewer|total views|views)/i],
+        ['likes', /(suka|like)/i],
+        ['comments', /(komentar|comment)/i],
+        ['atc', /(keranjang|add to cart|atc)/i],
+        ['orders', /(pesanan|total order|orders|checkout)/i],
+        ['gmv', /(penjualan|omzet|gmv|sales|pendapatan)/i],
+        ['conversion', /(konversi|conversion|cvr)/i],
+    ];
+    const VIDEO_MATCHERS = [
+        ['date', /^(tanggal|date|waktu posting|post time|periode|hari)$/i],
+        ['date', /(tanggal|post time|waktu posting|publish)/i],
+        ['video_id', /(video.?id|id video)/i],
+        ['title', /(judul|title|caption|nama video|video name|deskripsi)/i],
+        ['avg_watch_sec', /(rata.?rata.*tonton|avg.*watch|durasi tonton|watch time)/i],
+        ['views', /(ditonton|tayangan|penayangan|views)/i],
+        ['likes', /(suka|like)/i],
+        ['comments', /(komentar|comment)/i],
+        ['shares', /(bagikan|share)/i],
+        ['product_clicks', /(klik produk|product click|keranjang|atc)/i],
+        ['orders', /(pesanan|total order|orders|checkout)/i],
+        ['gmv', /(penjualan|omzet|gmv|sales|pendapatan)/i],
+    ];
+    const matchers = fn === 'video' ? VIDEO_MATCHERS : LIVE_MATCHERS;
+    let headerIdx = -1;
+    let bestScore = 0;
+    let colMap = {};
+    for (let r = 0; r < Math.min(25, aoa.length); r++) {
+        const row = aoa[r] || [];
+        const candidate = {};
+        let score = 0;
+        for (let c = 0; c < row.length; c++) {
+            const h = normHeader(row[c]);
+            if (!h)
+                continue;
+            for (const [k, rx] of matchers) {
+                if (rx.test(h) && candidate[k] === undefined) {
+                    candidate[k] = c;
+                    score++;
+                    break;
+                }
+            }
+        }
+        if (score >= 3 && score > bestScore && (candidate.date !== undefined || candidate.gmv !== undefined || candidate.viewers !== undefined || candidate.views !== undefined)) {
+            bestScore = score;
+            headerIdx = r;
+            colMap = candidate;
+        }
+    }
+    if (headerIdx < 0) {
+        throw new Error(`Header kolom ${fn === 'video' ? 'Shopee Video' : 'Shopee Live'} tidak dikenali di sheet "${sheetName}". Pastikan file adalah ekspor Excel/CSV dari Shopee Seller Centre.`);
+    }
+    const shopId = String(store?.shop_id || store?.id || 'manual');
+    const shopName = String(store?.shop_name || store?.name || 'Zymuno Store');
+    const syncedAt = new Date().toISOString();
+    const byId = new Map();
+    const monthSet = new Set();
+    for (let r = headerIdx + 1; r < aoa.length; r++) {
+        const row = aoa[r] || [];
+        if (!row.some((cell) => cell !== null && String(cell).trim() !== ''))
+            continue;
+        let iso = colMap.date !== undefined ? parseFlexDateIso(row[colMap.date]) : null;
+        if (!iso) {
+            for (let c = 0; c < Math.min(5, row.length); c++) {
+                iso = parseFlexDateIso(row[c]);
+                if (iso)
+                    break;
+            }
+        }
+        if (!iso)
+            continue;
+        const month = iso.slice(0, 7);
+        monthSet.add(month);
+        if (fn === 'livestream') {
+            const rawSid = colMap.session_id !== undefined ? String(row[colMap.session_id] ?? '').trim() : '';
+            const rawTitle = colMap.title !== undefined ? String(row[colMap.title] ?? '').trim() : '';
+            const sessionId = rawSid || `XLSX-${iso}-${r}`;
+            const title = rawTitle || `Live ${shopName} ${iso}`;
+            const viewers = colMap.viewers !== undefined ? parseFlexNumber(row[colMap.viewers]) : 0;
+            const orders = colMap.orders !== undefined ? parseFlexNumber(row[colMap.orders]) : 0;
+            const gmv = colMap.gmv !== undefined ? parseFlexNumber(row[colMap.gmv]) : 0;
+            const rawConv = colMap.conversion !== undefined ? parseFlexPctRatio(row[colMap.conversion]) : 0;
+            const conversion = rawConv > 0 ? rawConv : (viewers > 0 ? orders / viewers : 0);
+            const id = `${shopId}|${sessionId}`;
+            byId.set(id, {
+                id,
+                shop_id: shopId,
+                shop_name: shopName,
+                month,
+                date: iso,
+                session_id: sessionId,
+                title,
+                duration_min: colMap.duration_min !== undefined ? parseDurationMinutes(row[colMap.duration_min]) : 0,
+                viewers,
+                peak_ccu: colMap.peak_ccu !== undefined ? parseFlexNumber(row[colMap.peak_ccu]) : 0,
+                likes: colMap.likes !== undefined ? parseFlexNumber(row[colMap.likes]) : 0,
+                comments: colMap.comments !== undefined ? parseFlexNumber(row[colMap.comments]) : 0,
+                atc: colMap.atc !== undefined ? parseFlexNumber(row[colMap.atc]) : 0,
+                orders,
+                gmv,
+                conversion: Math.round(conversion * 10000) / 10000,
+                status: 'ENDED',
+                source: 'upload_seller_centre',
+                fileName: file.name,
+                synced_at: syncedAt,
+            });
+        }
+        else {
+            const rawVid = colMap.video_id !== undefined ? String(row[colMap.video_id] ?? '').trim() : '';
+            const rawTitle = colMap.title !== undefined ? String(row[colMap.title] ?? '').trim() : '';
+            const videoId = rawVid || `VID-${iso}-${r}`;
+            const title = rawTitle || `Shopee Video ${iso}`;
+            const id = `${shopId}|${videoId}`;
+            byId.set(id, {
+                id,
+                shop_id: shopId,
+                shop_name: shopName,
+                month,
+                date: iso,
+                video_id: videoId,
+                title,
+                views: colMap.views !== undefined ? parseFlexNumber(row[colMap.views]) : 0,
+                avg_watch_sec: colMap.avg_watch_sec !== undefined ? parseFlexNumber(row[colMap.avg_watch_sec]) : 0,
+                likes: colMap.likes !== undefined ? parseFlexNumber(row[colMap.likes]) : 0,
+                comments: colMap.comments !== undefined ? parseFlexNumber(row[colMap.comments]) : 0,
+                shares: colMap.shares !== undefined ? parseFlexNumber(row[colMap.shares]) : 0,
+                product_clicks: colMap.product_clicks !== undefined ? parseFlexNumber(row[colMap.product_clicks]) : 0,
+                orders: colMap.orders !== undefined ? parseFlexNumber(row[colMap.orders]) : 0,
+                gmv: colMap.gmv !== undefined ? parseFlexNumber(row[colMap.gmv]) : 0,
+                source: 'upload_seller_centre',
+                fileName: file.name,
+                synced_at: syncedAt,
+            });
+        }
+    }
+    const records = Array.from(byId.values()).sort((a, b) => b.date.localeCompare(a.date));
+    if (!records.length) {
+        throw new Error(`Tidak ada baris tanggal valid yang berhasil dibaca dari "${file.name}".`);
+    }
+    return { records, months: Array.from(monthSet).sort(), fileName: file.name, sheetName };
+}
+exports.parseShopeeMediaUploadFile = parseShopeeMediaUploadFile;
 
 });
 var fbExports=runModule(function(exports,require,module){
@@ -1809,5 +1980,5 @@ async function fetchCodeGsPayloadFromXlsx(spreadsheetId, localTinjauan = []) {
 }
 
 });
-window.ZymunoParsers={parseTinjauanProdukUploadFile:tpExports.parseTinjauanProdukUploadFile,parseTinjauanProdukSheetAoA:tpExports.parseTinjauanProdukSheetAoA,mergeTinjauanRecords:tpExports.mergeTinjauanRecords,fileToBase64:tpExports.fileToBase64,fetchCodeGsPayloadFromXlsx:fbExports.fetchCodeGsPayloadFromXlsx};
+window.ZymunoParsers={parseTinjauanProdukUploadFile:tpExports.parseTinjauanProdukUploadFile,parseTinjauanProdukSheetAoA:tpExports.parseTinjauanProdukSheetAoA,mergeTinjauanRecords:tpExports.mergeTinjauanRecords,parseShopeeMediaUploadFile:tpExports.parseShopeeMediaUploadFile,fileToBase64:tpExports.fileToBase64,fetchCodeGsPayloadFromXlsx:fbExports.fetchCodeGsPayloadFromXlsx};
 })();

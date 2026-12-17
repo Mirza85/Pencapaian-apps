@@ -30,6 +30,10 @@ const CONFIG = {
   // Ubah ke true kalau subsidi ongkir ingin ikut dihitung sebagai biaya Akuisisi.
   AKUISISI_INCLUDE_NON_IKLAN: false,
   SHEET_TINJAUAN: 'Tinjauan Produk',
+  SHEET_SHOPEE_RETURN: 'Shopee API Return',
+  SHEET_SHOPEE_ADS: 'Shopee API Iklan',
+  SHEET_SHOPEE_LIVE: 'Shopee API Live',
+  SHEET_SHOPEE_VIDEO: 'Shopee API Video',
   // Opsional: isi ID folder Google Drive tujuan arsip file upload. Jika kosong, folder dibuat otomatis.
   DRIVE_FOLDER_ID: '',
   DRIVE_FOLDER_NAME: 'Zymuno - Upload Tinjauan Produk',
@@ -125,6 +129,12 @@ function dispatchApiAction_(action, payload) {
   }
   if (act === 'saveTinjauanProduk') {
     return saveTinjauanProduk_(p);
+  }
+  if (act === 'getShopeeArchive') {
+    return getShopeeArchive_(p);
+  }
+  if (act === 'saveShopeeArchive') {
+    return saveShopeeArchive_(p);
   }
   throw new Error('Action tidak dikenal: ' + act);
 }
@@ -1732,6 +1742,246 @@ function saveTinjauanProduk_(body) {
     SpreadsheetApp.flush();
     return {
       ok: true,
+      inserted: inserted,
+      updated: updated,
+      totalRows: records.length,
+      driveFileId: driveInfo.driveFileId,
+      driveFileUrl: driveInfo.driveFileUrl,
+      driveFolderUrl: driveInfo.driveFolderUrl
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Shopee API Archive (Opsi B: Return, Iklan, Live, Video -> Sheets)  */
+/* ------------------------------------------------------------------ */
+
+const SHOPEE_ARCHIVE_SCHEMAS = {
+  returns: {
+    sheetConfig: 'SHEET_SHOPEE_RETURN',
+    defaultName: 'Shopee API Return',
+    headers: [
+      'id', 'shop_id', 'shop_name', 'month', 'date', 'return_sn', 'order_sn',
+      'status', 'reason', 'text_reason', 'dispute_reason', 'return_solution',
+      'product_name', 'qty', 'refund_amount', 'amount_before_discount', 'synced_at'
+    ],
+    numericFields: { qty: true, refund_amount: true, amount_before_discount: true }
+  },
+  ads: {
+    sheetConfig: 'SHEET_SHOPEE_ADS',
+    defaultName: 'Shopee API Iklan',
+    headers: [
+      'id', 'shop_id', 'shop_name', 'month', 'date', 'impression', 'clicks', 'expense',
+      'direct_gmv', 'broad_gmv', 'orders',
+      'gmv_max_expense', 'gmv_max_gmv',
+      'manual_search_expense', 'manual_search_gmv',
+      'manual_discovery_expense', 'manual_discovery_gmv',
+      'manual_all_expense', 'manual_all_gmv',
+      'shop_other_expense', 'shop_other_gmv',
+      'campaigns_json', 'synced_at'
+    ],
+    numericFields: {
+      impression: true, clicks: true, expense: true, direct_gmv: true, broad_gmv: true, orders: true,
+      gmv_max_expense: true, gmv_max_gmv: true,
+      manual_search_expense: true, manual_search_gmv: true,
+      manual_discovery_expense: true, manual_discovery_gmv: true,
+      manual_all_expense: true, manual_all_gmv: true,
+      shop_other_expense: true, shop_other_gmv: true
+    },
+    jsonFields: { campaigns_json: true }
+  },
+  livestream: {
+    sheetConfig: 'SHEET_SHOPEE_LIVE',
+    defaultName: 'Shopee API Live',
+    headers: [
+      'id', 'shop_id', 'shop_name', 'month', 'date', 'session_id', 'title',
+      'duration_min', 'viewers', 'peak_ccu', 'likes', 'comments', 'atc', 'orders',
+      'gmv', 'conversion', 'status', 'source', 'fileName', 'driveFileUrl', 'synced_at'
+    ],
+    numericFields: {
+      duration_min: true, viewers: true, peak_ccu: true, likes: true, comments: true,
+      atc: true, orders: true, gmv: true, conversion: true
+    }
+  },
+  video: {
+    sheetConfig: 'SHEET_SHOPEE_VIDEO',
+    defaultName: 'Shopee API Video',
+    headers: [
+      'id', 'shop_id', 'shop_name', 'month', 'date', 'video_id', 'title',
+      'views', 'avg_watch_sec', 'likes', 'comments', 'shares', 'product_clicks',
+      'orders', 'gmv', 'source', 'fileName', 'driveFileUrl', 'synced_at'
+    ],
+    numericFields: {
+      views: true, avg_watch_sec: true, likes: true, comments: true, shares: true,
+      product_clicks: true, orders: true, gmv: true
+    }
+  }
+};
+
+function safeArchiveCell_(s) {
+  const str = String(s == null ? '' : s);
+  return /^[=+@\-]/.test(str) ? "'" + str : str;
+}
+
+function getShopeeSchema_(fn) {
+  const schema = SHOPEE_ARCHIVE_SCHEMAS[String(fn || '').toLowerCase()];
+  if (!schema) throw new Error('Fungsi arsip Shopee tidak dikenal: ' + fn);
+  return schema;
+}
+
+function ensureShopeeArchiveSheet_(schema) {
+  const ss = openSpreadsheet_();
+  const name = CONFIG[schema.sheetConfig] || schema.defaultName;
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name);
+  }
+  const width = schema.headers.length;
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, width).setValues([schema.headers]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  } else {
+    const existingWidth = sh.getLastColumn();
+    if (existingWidth < width) {
+      sh.getRange(1, 1, 1, width).setValues([schema.headers]).setFontWeight('bold');
+    }
+  }
+  return sh;
+}
+
+function getShopeeArchive_(body) {
+  const fn = body && body.fn ? String(body.fn).toLowerCase() : '';
+  const monthFilter = body && body.month ? String(body.month) : '';
+  const shopFilter = body && body.shop_id ? String(body.shop_id) : '';
+  const targets = fn ? [fn] : Object.keys(SHOPEE_ARCHIVE_SCHEMAS);
+  const ss = openSpreadsheet_();
+  const out = {};
+
+  targets.forEach(function (key) {
+    const schema = SHOPEE_ARCHIVE_SCHEMAS[key];
+    if (!schema) return;
+    const name = CONFIG[schema.sheetConfig] || schema.defaultName;
+    const sh = ss.getSheetByName(name);
+    if (!sh || sh.getLastRow() < 2) {
+      out[key] = [];
+      return;
+    }
+    const rows = readValues_(sh, ss.getSpreadsheetTimeZone());
+    const headers = rows[0].map(function (h) { return String(h || '').trim(); });
+    const items = [];
+    for (let r = 1; r < rows.length; r++) {
+      const row = rows[r];
+      if (!row[0]) continue;
+      const obj = {};
+      headers.forEach(function (h, idx) {
+        if (!h) return;
+        const val = row[idx];
+        if (schema.numericFields && schema.numericFields[h]) {
+          obj[h] = num_(val);
+        } else if (schema.jsonFields && schema.jsonFields[h]) {
+          try { obj[h] = typeof val === 'string' && val ? JSON.parse(val) : (val || []); } catch (e) { obj[h] = []; }
+        } else {
+          obj[h] = String(val == null ? '' : val);
+        }
+      });
+      if (!obj.month && obj.date) obj.month = String(obj.date).slice(0, 7);
+      if (monthFilter && monthFilter !== 'all' && obj.month !== monthFilter) continue;
+      if (shopFilter && shopFilter !== 'all' && String(obj.shop_id) !== shopFilter) continue;
+      if (key === 'ads' && Array.isArray(obj.campaigns_json)) {
+        obj.campaigns = obj.campaigns_json;
+      }
+      items.push(obj);
+    }
+    out[key] = items;
+  });
+
+  return fn ? { ok: true, fn: fn, items: out[fn] || [] } : { ok: true, archives: out };
+}
+
+function saveShopeeArchive_(body) {
+  const fn = String((body && body.fn) || '').toLowerCase();
+  const schema = getShopeeSchema_(fn);
+  const records = body && body.records;
+  if (!Array.isArray(records) || !records.length) {
+    return { ok: true, fn: fn, inserted: 0, updated: 0, totalRows: 0 };
+  }
+
+  let driveInfo = { driveFileId: '', driveFileUrl: '', driveFolderUrl: '' };
+  if (body.fileBase64) {
+    const firstMonth = String(records[0].month || String(records[0].date || '').slice(0, 7) || 'all');
+    driveInfo = saveFileToDrive_(
+      body.fileName || ('shopee-' + fn + '.xlsx'),
+      body.mimeType,
+      body.fileBase64,
+      (body.storeName || records[0].shop_name || 'Shopee') + '-' + fn,
+      firstMonth
+    );
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    const sh = ensureShopeeArchiveSheet_(schema);
+    const width = schema.headers.length;
+    const existingCount = Math.max(0, sh.getLastRow() - 1);
+    const existingIds = existingCount > 0
+      ? sh.getRange(2, 1, existingCount, 1).getDisplayValues().map(function (r) { return String(r[0]); })
+      : [];
+    const rowById = {};
+    existingIds.forEach(function (id, idx) {
+      if (id) rowById[id] = idx + 2;
+    });
+
+    const nowIso = new Date().toISOString();
+    let inserted = 0, updated = 0;
+    const toAppend = [];
+
+    records.forEach(function (rec) {
+      const dateStr = String(rec.date || '');
+      const monthStr = String(rec.month || dateStr.slice(0, 7));
+      const shopIdStr = String(rec.shop_id || body.shop_id || '');
+      const fallbackId = fn === 'returns'
+        ? (shopIdStr + '|' + String(rec.return_sn || rec.order_sn || dateStr))
+        : (fn === 'ads'
+          ? (shopIdStr + '|' + dateStr)
+          : (shopIdStr + '|' + String(rec.session_id || rec.video_id || dateStr + '|' + (rec.title || ''))));
+      const id = String(rec.id || fallbackId);
+
+      const rowValues = schema.headers.map(function (h) {
+        if (h === 'id') return id;
+        if (h === 'shop_id') return shopIdStr;
+        if (h === 'month') return monthStr;
+        if (h === 'date') return dateStr;
+        if (h === 'synced_at') return String(rec.synced_at || nowIso);
+        if (h === 'fileName') return safeArchiveCell_(rec.fileName || body.fileName || '');
+        if (h === 'driveFileUrl') return String(driveInfo.driveFileUrl || rec.driveFileUrl || '');
+        if (h === 'campaigns_json') {
+          const list = rec.campaigns_json || rec.campaigns || [];
+          return typeof list === 'string' ? list : JSON.stringify(list);
+        }
+        if (schema.numericFields && schema.numericFields[h]) return num_(rec[h]);
+        return safeArchiveCell_(rec[h]);
+      });
+
+      if (rowById[id]) {
+        sh.getRange(rowById[id], 1, 1, width).setValues([rowValues]);
+        updated++;
+      } else {
+        toAppend.push(rowValues);
+        inserted++;
+      }
+    });
+
+    if (toAppend.length) {
+      const startRow = sh.getLastRow() + 1;
+      sh.getRange(startRow, 1, toAppend.length, width).setValues(toAppend);
+    }
+    SpreadsheetApp.flush();
+    return {
+      ok: true,
+      fn: fn,
       inserted: inserted,
       updated: updated,
       totalRows: records.length,

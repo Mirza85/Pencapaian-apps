@@ -691,9 +691,125 @@
   function fetchShopeeData(opts) {
     const fn = (opts && opts.fn) || 'returns';
     const shopId = (opts && opts.shop_id) || 'all';
+    const month = (opts && opts.month) || '';
     const days = (opts && opts.days) || 30;
     const demo = opts && opts.demo ? '1' : '0';
-    return apiJson('/api/shopee/data?fn=' + encodeURIComponent(fn) + '&shop_id=' + encodeURIComponent(shopId) + '&days=' + encodeURIComponent(days) + '&demo=' + demo, { method: 'GET' });
+    return apiJson(
+      '/api/shopee/data?fn=' + encodeURIComponent(fn) +
+      '&shop_id=' + encodeURIComponent(shopId) +
+      (month ? '&month=' + encodeURIComponent(month) : '') +
+      '&days=' + encodeURIComponent(days) +
+      '&demo=' + demo,
+      { method: 'GET' }
+    ).then(async (res) => {
+      // Auto-sync initial batch to Google Sheet (Opsi B) non-blockingly for admin
+      if (!res.isDemo && !isReviewerRole()) {
+        if (res.syncedNow && Array.isArray(res.items) && res.items.length) {
+          saveShopeeArchiveToSheet(fn, res.items, res.campaigns).catch(() => {});
+        } else if ((!res.items || !res.items.length) && getConfig().appsScriptUrl) {
+          // Attempt Sheet hydration into KV if Sheet already holds older archive rows
+          try {
+            const shRes = await getShopeeArchiveFromSheet({ fn, month, shop_id: shopId });
+            const shItems = (shRes && shRes.items) || [];
+            if (shItems.length) {
+              await importShopeeRecords(fn, shItems).catch(() => {});
+              res.items = shItems;
+              res.hydratedFromSheet = true;
+            }
+          } catch {}
+        }
+      }
+      return res;
+    });
+  }
+  function saveShopeeUserId(shopId, userId) {
+    return apiJson('/api/shopee/shops', {
+      method: 'POST',
+      body: JSON.stringify({ shop_id: shopId, user_id: userId }),
+    });
+  }
+  function importShopeeRecords(fn, records, campaigns) {
+    return apiJson('/api/shopee/import', {
+      method: 'POST',
+      body: JSON.stringify({ fn, records: records || [], campaigns: campaigns || [] }),
+    });
+  }
+  async function getShopeeArchiveFromSheet(opts) {
+    if (isReviewerRole() || !getConfig().appsScriptUrl) return { ok: false, items: [] };
+    return apiPost('getShopeeArchive', {
+      fn: (opts && opts.fn) || '',
+      month: (opts && opts.month) || '',
+      shop_id: (opts && opts.shop_id) || 'all',
+    });
+  }
+  async function saveShopeeArchiveToSheet(fn, records, campaigns, fileMeta) {
+    if (isReviewerRole() || !getConfig().appsScriptUrl || !Array.isArray(records) || !records.length) {
+      return { ok: false, skipped: true };
+    }
+    const payloadRecords = records.map((r, idx) => {
+      if (fn === 'ads' && idx === 0 && Array.isArray(campaigns) && campaigns.length) {
+        return Object.assign({}, r, { campaigns_json: campaigns });
+      }
+      return r;
+    });
+    return apiPost('saveShopeeArchive', Object.assign({
+      fn,
+      records: payloadRecords,
+    }, fileMeta || {}));
+  }
+  async function syncShopeeData(opts) {
+    const fn = (opts && opts.fn) || 'returns';
+    const res = await apiJson('/api/shopee/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        fn,
+        shop_id: (opts && opts.shop_id) || 'all',
+        month: (opts && opts.month) || '',
+        days: Number((opts && opts.days) || 30),
+        session_ids: (opts && opts.session_ids) || [],
+        user_id: (opts && opts.user_id) || '',
+      }),
+    });
+    let sheetResult = null;
+    if (!isReviewerRole() && Array.isArray(res.touchedItems) && res.touchedItems.length && getConfig().appsScriptUrl) {
+      try {
+        sheetResult = await saveShopeeArchiveToSheet(fn, res.touchedItems, res.campaigns);
+      } catch (e) {
+        sheetResult = { ok: false, error: e && e.message ? e.message : String(e) };
+      }
+    }
+    return Object.assign({}, res, { sheetResult });
+  }
+  async function uploadShopeeMediaFile(file, store, kind) {
+    if (!window.ZymunoParsers || !window.ZymunoParsers.parseShopeeMediaUploadFile) {
+      throw new Error('Parser Live/Video XLSX belum dimuat.');
+    }
+    if (isReviewerRole()) {
+      throw new Error('Mode demo reviewer hanya menggunakan data simulasi Sandbox.');
+    }
+    const parsed = await window.ZymunoParsers.parseShopeeMediaUploadFile(file, store, kind);
+    await importShopeeRecords(kind, parsed.records, []);
+    let sheetResult = null;
+    if (getConfig().appsScriptUrl) {
+      try {
+        const fileBase64 = await window.ZymunoParsers.fileToBase64(file);
+        sheetResult = await saveShopeeArchiveToSheet(kind, parsed.records, [], {
+          fileName: file.name,
+          mimeType: file.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          fileBase64,
+          storeName: (store && (store.shop_name || store.name)) || 'Shopee',
+          shop_id: (store && (store.shop_id || store.id)) || 'manual',
+        });
+      } catch (e) {
+        sheetResult = { ok: false, error: e && e.message ? e.message : String(e) };
+      }
+    }
+    return {
+      uploadedCount: parsed.records.length,
+      months: parsed.months,
+      fileName: parsed.fileName,
+      sheetResult,
+    };
   }
 
   // Register Service Worker + PWA install button
@@ -727,6 +843,11 @@
     getShopeeShops: getShopeeShops,
     disconnectShopeeShop: disconnectShopeeShop,
     refreshShopeeShop: refreshShopeeShop,
+    saveShopeeUserId: saveShopeeUserId,
     fetchShopeeData: fetchShopeeData,
+    syncShopeeData: syncShopeeData,
+    uploadShopeeMediaFile: uploadShopeeMediaFile,
+    getShopeeArchiveFromSheet: getShopeeArchiveFromSheet,
+    saveShopeeArchiveToSheet: saveShopeeArchiveToSheet,
   };
 })();
