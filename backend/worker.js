@@ -529,37 +529,51 @@ async function handleApi(request, url, env) {
       try {
         shop = await ensureValidShopToken(env, cfg, rawShop, shops);
         if (fn === 'returns') {
-          const res = await shopeeShopCall(
-            cfg,
-            shop,
-            '/api/v2/returns/get_return_list',
-            'GET',
-            {
-              page_no: 0,
-              page_size: 50,
-              update_time_from: fromSec,
-              update_time_to: nowSec,
+          const seenRtn = new Map();
+          const chunkSec = 14 * 86400; // Shopee API cap: max 15 days per request
+          let winEnd = nowSec;
+          while (winEnd > fromSec) {
+            const winStart = Math.max(fromSec, winEnd - chunkSec);
+            let pageNo = 0;
+            while (pageNo < 10) {
+              const res = await shopeeShopCall(
+                cfg,
+                shop,
+                '/api/v2/returns/get_return_list',
+                'GET',
+                {
+                  page_no: pageNo,
+                  page_size: 100,
+                  update_time_from: winStart,
+                  update_time_to: winEnd,
+                }
+              );
+              const list = (res.response && res.response.return) || [];
+              list.forEach((rt) => {
+                const qty = Array.isArray(rt.item)
+                  ? rt.item.reduce((sum, it) => sum + Number(it.amount || 0), 0)
+                  : Number(rt.item_count || 1);
+                const key = String(rt.return_sn || (rt.order_sn + '_' + rt.create_time));
+                seenRtn.set(key, {
+                  return_sn: rt.return_sn,
+                  order_sn: rt.order_sn,
+                  shop_id: shop.shop_id,
+                  shop_name: shop.shop_name,
+                  create_time: rt.create_time,
+                  update_time: rt.update_time,
+                  date: new Date((rt.create_time || rt.update_time || nowSec) * 1000).toISOString().slice(0, 10),
+                  status: rt.status || 'UNKNOWN',
+                  reason: rt.text_reason || rt.reason || '-',
+                  refund_amount: Number(rt.refund_amount || 0),
+                  qty,
+                });
+              });
+              if (!res.response || !res.response.more || list.length < 100) break;
+              pageNo++;
             }
-          );
-          const list = (res.response && res.response.return) || [];
-          list.forEach((rt) => {
-            const qty = Array.isArray(rt.item)
-              ? rt.item.reduce((sum, it) => sum + Number(it.amount || 0), 0)
-              : Number(rt.item_count || 1);
-            items.push({
-              return_sn: rt.return_sn,
-              order_sn: rt.order_sn,
-              shop_id: shop.shop_id,
-              shop_name: shop.shop_name,
-              create_time: rt.create_time,
-              update_time: rt.update_time,
-              date: new Date((rt.create_time || rt.update_time || nowSec) * 1000).toISOString().slice(0, 10),
-              status: rt.status || 'UNKNOWN',
-              reason: rt.text_reason || rt.reason || '-',
-              refund_amount: Number(rt.refund_amount || 0),
-              qty,
-            });
-          });
+            winEnd = winStart;
+          }
+          seenRtn.forEach((v) => items.push(v));
         } else if (fn === 'ads') {
           const startDate = new Date(fromSec * 1000).toISOString().slice(0, 10).split('-').reverse().join('-');
           const endDate = new Date(nowSec * 1000).toISOString().slice(0, 10).split('-').reverse().join('-');
