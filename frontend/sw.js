@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zymuno-apps-v8';
+const CACHE_NAME = 'zymuno-apps-v10';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',

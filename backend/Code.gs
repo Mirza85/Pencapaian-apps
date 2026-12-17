@@ -34,6 +34,7 @@ const CONFIG = {
   SHEET_SHOPEE_ADS: 'Shopee API Iklan',
   SHEET_SHOPEE_LIVE: 'Shopee API Live',
   SHEET_SHOPEE_VIDEO: 'Shopee API Video',
+  SHEET_SHOPEE_SKU: 'Shopee API SKU',
   // Opsional: isi ID folder Google Drive tujuan arsip file upload. Jika kosong, folder dibuat otomatis.
   DRIVE_FOLDER_ID: '',
   DRIVE_FOLDER_NAME: 'Zymuno - Upload Tinjauan Produk',
@@ -1763,11 +1764,22 @@ const SHOPEE_ARCHIVE_SCHEMAS = {
     sheetConfig: 'SHEET_SHOPEE_RETURN',
     defaultName: 'Shopee API Return',
     headers: [
-      'id', 'shop_id', 'shop_name', 'month', 'date', 'return_sn', 'order_sn',
-      'status', 'reason', 'text_reason', 'dispute_reason', 'return_solution',
-      'product_name', 'qty', 'refund_amount', 'amount_before_discount', 'synced_at'
+      'id', 'shop_id', 'shop_name', 'month', 'date', 'category', 'record_type',
+      'return_sn', 'order_sn', 'status', 'reason', 'text_reason', 'dispute_reason',
+      'return_solution', 'item_id', 'item_sku', 'model_sku', 'model_name', 'product_name',
+      'qty', 'refund_amount', 'order_amount', 'amount_before_discount', 'product_url', 'synced_at'
     ],
-    numericFields: { qty: true, refund_amount: true, amount_before_discount: true }
+    numericFields: { qty: true, refund_amount: true, order_amount: true, amount_before_discount: true }
+  },
+  sku: {
+    sheetConfig: 'SHEET_SHOPEE_SKU',
+    defaultName: 'Shopee API SKU',
+    headers: [
+      'id', 'shop_id', 'shop_name', 'kanal', 'item_id', 'model_id', 'sku_code',
+      'product_name', 'variant_name', 'price', 'stock', 'status',
+      'product_url', 'image_url', 'synced_at'
+    ],
+    numericFields: { price: true, stock: true }
   },
   ads: {
     sheetConfig: 'SHEET_SHOPEE_ADS',
@@ -1887,7 +1899,7 @@ function getShopeeArchive_(body) {
         }
       });
       if (!obj.month && obj.date) obj.month = String(obj.date).slice(0, 7);
-      if (monthFilter && monthFilter !== 'all' && obj.month !== monthFilter) continue;
+      if (key !== 'sku' && monthFilter && monthFilter !== 'all' && obj.month !== monthFilter) continue;
       if (shopFilter && shopFilter !== 'all' && String(obj.shop_id) !== shopFilter) continue;
       if (key === 'ads' && Array.isArray(obj.campaigns_json)) {
         obj.campaigns = obj.campaigns_json;
@@ -1946,7 +1958,9 @@ function saveShopeeArchive_(body) {
         ? (shopIdStr + '|' + String(rec.return_sn || rec.order_sn || dateStr))
         : (fn === 'ads'
           ? (shopIdStr + '|' + dateStr)
-          : (shopIdStr + '|' + String(rec.session_id || rec.video_id || dateStr + '|' + (rec.title || ''))));
+          : (fn === 'sku'
+            ? (shopIdStr + '|' + String(rec.item_id || '') + '|' + String(rec.model_id || '0'))
+            : (shopIdStr + '|' + String(rec.session_id || rec.video_id || dateStr + '|' + (rec.title || '')))));
       const id = String(rec.id || fallbackId);
 
       const rowValues = schema.headers.map(function (h) {

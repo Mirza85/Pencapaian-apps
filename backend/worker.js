@@ -22,7 +22,17 @@ const KV_KEYS = {
   CONFIG: 'shopee:config',
   SHOPS: 'shopee:shops',
   ARCHIVE_INDEX: 'shopee:archive:index',
+  AUTH_USERS: 'auth:users',
+  AUTH_PENDING: 'auth:pending',
+  AUTH_GOOGLE_CFG: 'auth:google_config',
+  AUTH_PRESENCE: 'auth:presence',
+  SKU_INDEX: 'shopee:sku:index',
 };
+
+const PRESENCE_TTL_MS = 5 * 60 * 1000;
+const PRESENCE_PRUNE_MS = 30 * 60 * 1000;
+const PRESENCE_WRITE_INTERVAL_MS = 150 * 1000;
+const DEFAULT_ADMIN_EMAIL = 'mirzaaliarsyad85@gmail.com';
 
 const DEFAULT_PARTNER_ID = '1259660';
 const DEFAULT_ADMIN_USER = 'admin';
@@ -70,6 +80,104 @@ async function hmacSha256Hex(secret, message) {
   return Array.from(new Uint8Array(sig))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
+}
+
+async function sha256Hex(input) {
+  const enc = new TextEncoder();
+  const digest = await crypto.subtle.digest('SHA-256', enc.encode(String(input || '')));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function hashUserPassword(pw) {
+  return sha256Hex('zymuno_auth_v1:' + String(pw || ''));
+}
+
+function getBuiltinUsers(env) {
+  const adminUser = String(env.ADMIN_USER || DEFAULT_ADMIN_USER);
+  const adminEmail = String(env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).toLowerCase();
+  const revUser = String(env.REVIEWER_USER || REVIEWER_USER);
+  return [
+    {
+      id: 'builtin_admin',
+      username: adminUser,
+      email: adminEmail,
+      displayName: 'Tim Zymuno',
+      role: 'admin',
+      active: true,
+      builtin: true,
+    },
+    {
+      id: 'builtin_reviewer',
+      username: revUser,
+      email: '',
+      displayName: 'Shopee Go-Live Reviewer',
+      role: 'reviewer',
+      active: true,
+      builtin: true,
+    },
+  ];
+}
+
+async function getGoogleClientId(env) {
+  const stored = await kvGetJson(env, KV_KEYS.AUTH_GOOGLE_CFG, {});
+  return String(stored.clientId || env.GOOGLE_CLIENT_ID || '').trim();
+}
+
+async function readPresenceMap(env) {
+  const raw = await kvGetJson(env, KV_KEYS.AUTH_PRESENCE, { sessions: {} });
+  return raw && typeof raw.sessions === 'object' ? raw.sessions : {};
+}
+
+function filterActivePresence(sessions, now = Date.now()) {
+  return Object.values(sessions || {})
+    .filter((s) => s && now - Number(s.lastSeen || 0) <= PRESENCE_TTL_MS)
+    .sort((a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0));
+}
+
+async function touchPresence(env, session, page = '', forceWrite = false) {
+  if (!session || !session.sid || !env.ZYMUNO_KV) return [];
+  const now = Date.now();
+  const sessions = await readPresenceMap(env);
+  const prev = sessions[session.sid];
+  const nextPage = String(page || (prev && prev.page) || 'overview');
+  const shouldWrite =
+    forceWrite ||
+    !prev ||
+    prev.page !== nextPage ||
+    now - Number(prev.lastSeen || 0) >= PRESENCE_WRITE_INTERVAL_MS;
+
+  if (shouldWrite) {
+    const cleaned = {};
+    Object.entries(sessions).forEach(([k, v]) => {
+      if (v && now - Number(v.lastSeen || 0) <= PRESENCE_PRUNE_MS) {
+        cleaned[k] = v;
+      }
+    });
+    cleaned[session.sid] = {
+      sid: session.sid,
+      username: session.username || session.email || 'user',
+      email: session.email || '',
+      displayName: session.displayName || session.username || 'User',
+      role: session.role || 'member',
+      loginMethod: session.loginMethod || 'password',
+      page: nextPage,
+      loginAt: (prev && prev.loginAt) || new Date(now).toISOString(),
+      lastSeen: now,
+    };
+    await kvPutJson(env, KV_KEYS.AUTH_PRESENCE, { sessions: cleaned });
+    return filterActivePresence(cleaned, now);
+  }
+  return filterActivePresence(sessions, now);
+}
+
+async function removePresence(env, sid) {
+  if (!sid || !env.ZYMUNO_KV) return;
+  const sessions = await readPresenceMap(env);
+  if (!sessions[sid]) return;
+  delete sessions[sid];
+  await kvPutJson(env, KV_KEYS.AUTH_PRESENCE, { sessions });
 }
 
 function getAuthSecret(env) {
@@ -194,7 +302,11 @@ async function shopeeShopCall(cfg, shop, path, method, params = {}, bodyObj = nu
   url.searchParams.set('shop_id', String(shop.shop_id));
   url.searchParams.set('sign', sign);
   Object.entries(params).forEach(([k, v]) => {
-    if (v !== undefined && v !== null && v !== '') {
+    if (Array.isArray(v)) {
+      v.forEach((item) => {
+        if (item !== undefined && item !== null && item !== '') url.searchParams.append(k, String(item));
+      });
+    } else if (v !== undefined && v !== null && v !== '') {
       url.searchParams.set(k, String(v));
     }
   });
@@ -237,7 +349,11 @@ async function shopeeUserCall(cfg, shop, userId, path, method, params = {}, body
   url.searchParams.set('user_id', uid);
   url.searchParams.set('sign', sign);
   Object.entries(params).forEach(([k, v]) => {
-    if (v !== undefined && v !== null && v !== '') {
+    if (Array.isArray(v)) {
+      v.forEach((item) => {
+        if (item !== undefined && item !== null && item !== '') url.searchParams.append(k, String(item));
+      });
+    } else if (v !== undefined && v !== null && v !== '') {
       url.searchParams.set(k, String(v));
     }
   });
@@ -297,6 +413,71 @@ async function handleApi(request, url, env) {
   const path = url.pathname;
 
   /* ---------- Auth Routes ---------- */
+  if (path === '/api/auth/google-config' && request.method === 'GET') {
+    const clientId = await getGoogleClientId(env);
+    return jsonRes({ ok: true, clientId, enabled: Boolean(clientId) });
+  }
+
+  if (path === '/api/auth/google' && request.method === 'POST') {
+    let body = {};
+    try { body = await request.json(); } catch { return jsonRes({ ok: false, error: 'Payload tidak valid.' }, 400); }
+    const credential = String(body.credential || '').trim();
+    if (!credential) return jsonRes({ ok: false, error: 'Token Google kosong.' }, 400);
+
+    const clientId = await getGoogleClientId(env);
+    const verifyResp = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
+    if (!verifyResp.ok) {
+      return jsonRes({ ok: false, error: 'Verifikasi token Google gagal atau kedaluwarsa.' }, 401);
+    }
+    const gInfo = await verifyResp.json();
+    const email = String(gInfo.email || '').trim().toLowerCase();
+    const emailVerified = gInfo.email_verified === true || gInfo.email_verified === 'true';
+    if (!email || !emailVerified) {
+      return jsonRes({ ok: false, error: 'Email Google belum terverifikasi.' }, 401);
+    }
+    if (clientId && gInfo.aud && String(gInfo.aud) !== clientId) {
+      return jsonRes({ ok: false, error: 'Google Client ID tidak cocok dengan konfigurasi aplikasi.' }, 401);
+    }
+
+    const kvUsers = await kvGetJson(env, KV_KEYS.AUTH_USERS, []);
+    const allBuiltins = getBuiltinUsers(env).filter((u) => u.role === 'admin');
+    const matched = kvUsers.find((u) => u && u.email && String(u.email).toLowerCase() === email)
+      || allBuiltins.find((u) => u.email && String(u.email).toLowerCase() === email);
+
+    if (!matched) {
+      const pending = await kvGetJson(env, KV_KEYS.AUTH_PENDING, []);
+      const filtered = pending.filter((p) => String(p.email || '').toLowerCase() !== email);
+      filtered.unshift({
+        email,
+        displayName: String(gInfo.name || email.split('@')[0]),
+        requestedAt: new Date().toISOString(),
+      });
+      await kvPutJson(env, KV_KEYS.AUTH_PENDING, filtered.slice(0, 40));
+      return jsonRes({
+        ok: false,
+        code: 'GOOGLE_PENDING_APPROVAL',
+        error: `Akun Google (${email}) belum terdaftar di daftar akses. Permintaan akses telah dikirim ke Admin untuk disetujui.`,
+      }, 403);
+    }
+    if (matched.active === false) {
+      return jsonRes({ ok: false, error: `Akun (${email}) sedang dinonaktifkan oleh Admin.` }, 403);
+    }
+
+    const sid = crypto.randomUUID();
+    const session = {
+      sid,
+      username: matched.username || email,
+      email,
+      displayName: matched.displayName || gInfo.name || email,
+      role: matched.role === 'admin' ? 'admin' : 'member',
+      loginMethod: 'google',
+      exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
+    };
+    const token = await signSessionToken(session, env);
+    await touchPresence(env, session, 'overview', true);
+    return jsonRes({ ok: true, token, user: session });
+  }
+
   if (path === '/api/auth/login' && request.method === 'POST') {
     let body;
     try {
@@ -314,23 +495,53 @@ async function handleApi(request, url, env) {
 
     let role = null;
     let displayName = '';
-    if (username === adminUser && password === adminPass) {
+    let email = '';
+    let canonicalUser = username;
+
+    if ((username === adminUser || username.toLowerCase() === String(env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).toLowerCase()) && password === adminPass) {
       role = 'admin';
+      canonicalUser = adminUser;
+      email = String(env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).toLowerCase();
       displayName = 'Tim Zymuno';
     } else if (username === revUser && password === revPass) {
       role = 'reviewer';
+      canonicalUser = revUser;
       displayName = 'Shopee Go-Live Reviewer';
     } else {
-      return jsonRes({ ok: false, error: 'Username atau password salah.' }, 401);
+      const kvUsers = await kvGetJson(env, KV_KEYS.AUTH_USERS, []);
+      const uLower = username.toLowerCase();
+      const found = kvUsers.find((u) =>
+        u && u.active !== false && (
+          String(u.username || '').toLowerCase() === uLower ||
+          (u.email && String(u.email).toLowerCase() === uLower)
+        )
+      );
+      if (found && found.passwordHash) {
+        const pwHash = await hashUserPassword(password);
+        if (pwHash === found.passwordHash) {
+          role = found.role === 'admin' ? 'admin' : 'member';
+          canonicalUser = found.username || found.email || username;
+          email = found.email || '';
+          displayName = found.displayName || canonicalUser;
+        }
+      }
+      if (!role) {
+        return jsonRes({ ok: false, error: 'Username/email atau password salah.' }, 401);
+      }
     }
 
+    const sid = crypto.randomUUID();
     const session = {
-      username,
+      sid,
+      username: canonicalUser,
+      email,
       displayName,
       role,
+      loginMethod: 'password',
       exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
     };
     const token = await signSessionToken(session, env);
+    await touchPresence(env, session, 'overview', true);
     return jsonRes({ ok: true, token, user: session });
   }
 
@@ -338,6 +549,146 @@ async function handleApi(request, url, env) {
     const sess = await requireSession(request, env);
     if (!sess) return jsonRes({ ok: false, error: 'Sesi tidak valid.' }, 401);
     return jsonRes({ ok: true, user: sess });
+  }
+
+  if (path === '/api/auth/heartbeat' && request.method === 'POST') {
+    const sess = await requireSession(request, env);
+    if (!sess) return jsonRes({ ok: false, error: 'Sesi tidak valid.' }, 401);
+    let body = {};
+    try { body = await request.json(); } catch {}
+    const active = await touchPresence(env, sess, body.page || '', Boolean(body.force));
+    if (sess.role === 'admin') {
+      return jsonRes({ ok: true, onlineCount: active.length });
+    }
+    return jsonRes({ ok: true });
+  }
+
+  if (path === '/api/auth/logout' && request.method === 'POST') {
+    const sess = await requireSession(request, env);
+    if (sess && sess.sid) {
+      await removePresence(env, sess.sid);
+    }
+    return jsonRes({ ok: true });
+  }
+
+  if (path === '/api/auth/presence' && request.method === 'GET') {
+    const sess = await requireSession(request, env);
+    if (!sess || sess.role !== 'admin') {
+      return jsonRes({ ok: false, error: 'Hanya Admin yang dapat melihat daftar pengguna online.' }, 403);
+    }
+    const sessions = await readPresenceMap(env);
+    const active = filterActivePresence(sessions);
+    return jsonRes({
+      ok: true,
+      onlineCount: active.length,
+      users: active,
+      serverTime: new Date().toISOString(),
+    });
+  }
+
+  if (path === '/api/auth/users') {
+    const sess = await requireSession(request, env);
+    if (!sess || sess.role !== 'admin') {
+      return jsonRes({ ok: false, error: 'Hanya Admin yang dapat mengelola akses pengguna.' }, 403);
+    }
+    if (request.method === 'GET') {
+      const kvUsers = await kvGetJson(env, KV_KEYS.AUTH_USERS, []);
+      const pending = await kvGetJson(env, KV_KEYS.AUTH_PENDING, []);
+      const googleClientId = await getGoogleClientId(env);
+      const builtins = getBuiltinUsers(env);
+      const list = [
+        ...builtins,
+        ...kvUsers.map((u) => ({
+          id: u.id,
+          username: u.username,
+          email: u.email || '',
+          displayName: u.displayName || u.username,
+          role: u.role === 'admin' ? 'admin' : 'member',
+          hasPassword: Boolean(u.passwordHash),
+          active: u.active !== false,
+          builtin: false,
+          createdAt: u.createdAt || '',
+        })),
+      ];
+      return jsonRes({ ok: true, users: list, pending, googleClientId });
+    }
+    if (request.method === 'POST') {
+      const body = await request.json();
+      if (body.action === 'google_config') {
+        const clientId = String(body.clientId || '').trim();
+        await kvPutJson(env, KV_KEYS.AUTH_GOOGLE_CFG, { clientId, updatedAt: new Date().toISOString() });
+        return jsonRes({ ok: true, googleClientId: clientId });
+      }
+      if (body.action === 'dismiss_pending') {
+        const email = String(body.email || '').trim().toLowerCase();
+        const pending = await kvGetJson(env, KV_KEYS.AUTH_PENDING, []);
+        await kvPutJson(env, KV_KEYS.AUTH_PENDING, pending.filter((p) => String(p.email || '').toLowerCase() !== email));
+        return jsonRes({ ok: true });
+      }
+
+      const username = String(body.username || '').trim();
+      const email = String(body.email || '').trim().toLowerCase();
+      const displayName = String(body.displayName || username || (email ? email.split('@')[0] : '')).trim();
+      const role = body.role === 'admin' ? 'admin' : 'member';
+      const active = body.active !== false;
+      const rawPw = String(body.password || '');
+      if (!username && !email) {
+        return jsonRes({ ok: false, error: 'Isi minimal Username atau Email Google.' }, 400);
+      }
+      if (username && (username === String(env.ADMIN_USER || DEFAULT_ADMIN_USER) || username === String(env.REVIEWER_USER || REVIEWER_USER))) {
+        return jsonRes({ ok: false, error: 'Username bawaan sistem tidak dapat ditimpa.' }, 400);
+      }
+
+      const kvUsers = await kvGetJson(env, KV_KEYS.AUTH_USERS, []);
+      const idx = kvUsers.findIndex((u) =>
+        (body.id && u.id === body.id) ||
+        (email && u.email && String(u.email).toLowerCase() === email) ||
+        (username && u.username && String(u.username).toLowerCase() === username.toLowerCase())
+      );
+      const prev = idx >= 0 ? kvUsers[idx] : null;
+      const passwordHash = rawPw ? await hashUserPassword(rawPw) : (prev ? prev.passwordHash : '');
+      const rec = {
+        id: (prev && prev.id) || ('usr_' + crypto.randomUUID().slice(0, 8)),
+        username: username || email,
+        email,
+        displayName,
+        role,
+        passwordHash,
+        active,
+        createdAt: (prev && prev.createdAt) || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      if (idx >= 0) kvUsers[idx] = rec; else kvUsers.push(rec);
+      await kvPutJson(env, KV_KEYS.AUTH_USERS, kvUsers);
+
+      if (email) {
+        const pending = await kvGetJson(env, KV_KEYS.AUTH_PENDING, []);
+        const nextPending = pending.filter((p) => String(p.email || '').toLowerCase() !== email);
+        if (nextPending.length !== pending.length) {
+          await kvPutJson(env, KV_KEYS.AUTH_PENDING, nextPending);
+        }
+      }
+      return jsonRes({ ok: true, user: { id: rec.id, username: rec.username, email: rec.email, displayName: rec.displayName, role: rec.role, active: rec.active } });
+    }
+    if (request.method === 'DELETE') {
+      const uid = url.searchParams.get('id') || '';
+      const uname = String(url.searchParams.get('username') || '').trim().toLowerCase();
+      if (
+        (!uid && !uname) ||
+        String(uid).startsWith('builtin_') ||
+        uname === String(env.ADMIN_USER || DEFAULT_ADMIN_USER).toLowerCase() ||
+        uname === String(env.REVIEWER_USER || REVIEWER_USER).toLowerCase()
+      ) {
+        return jsonRes({ ok: false, error: 'Akun bawaan tidak bisa dihapus.' }, 400);
+      }
+      const kvUsers = await kvGetJson(env, KV_KEYS.AUTH_USERS, []);
+      await kvPutJson(
+        env,
+        KV_KEYS.AUTH_USERS,
+        kvUsers.filter((u) => (uid ? u.id !== uid : true) && (uname ? String(u.username || '').toLowerCase() !== uname : true))
+      );
+      return jsonRes({ ok: true, removed: uid || uname });
+    }
   }
 
   /* ---------- Shopee OAuth Callback (Browser redirect from Shopee) ---------- */
@@ -437,11 +788,11 @@ async function handleApi(request, url, env) {
       return jsonRes({
         ok: true,
         envMode: cfg.envMode,
-        partnerId: cfg.partnerId,
+        partnerId: session.role === 'admin' ? cfg.partnerId : '',
         hasPartnerKey: Boolean(cfg.partnerKey),
-        partnerKeyMasked: maskSecret(cfg.partnerKey),
-        callbackUrl: `${url.origin}/api/shopee/callback`,
-        redirectDomain: url.origin,
+        partnerKeyMasked: session.role === 'admin' ? maskSecret(cfg.partnerKey) : '',
+        callbackUrl: session.role === 'admin' ? `${url.origin}/api/shopee/callback` : '',
+        redirectDomain: session.role === 'admin' ? url.origin : '',
         role: session.role,
       });
     }
@@ -526,12 +877,18 @@ async function handleApi(request, url, env) {
       return jsonRes({ ok: true, shops: safe });
     }
     if (request.method === 'DELETE') {
+      if (session.role !== 'admin') {
+        return jsonRes({ ok: false, error: 'Hanya Admin yang dapat memutuskan koneksi toko.' }, 403);
+      }
       const sid = url.searchParams.get('shop_id');
       const next = shops.filter((s) => String(s.shop_id) !== String(sid));
       await kvPutJson(env, KV_KEYS.SHOPS, next);
       return jsonRes({ ok: true, removed: sid });
     }
     if (request.method === 'POST') {
+      if (session.role !== 'admin') {
+        return jsonRes({ ok: false, error: 'Hanya Admin yang dapat memperbarui token atau User ID toko.' }, 403);
+      }
       const body = await request.json();
       const cfg = await getShopeeConfig(env);
       const target = shops.find((s) => String(s.shop_id) === String(body.shop_id));
@@ -594,13 +951,15 @@ async function handleApi(request, url, env) {
     const warnings = [];
     let syncedNow = false;
 
-    // Initial auto-sync when archive is empty for returns / ads so first load is immediate
-    if (!archive.items.length && (fn === 'returns' || fn === 'ads')) {
+    // Initial auto-sync only for Admin when archive is empty for returns / ads / sku so members stay read-only
+    if (!archive.items.length && session.role === 'admin' && (fn === 'returns' || fn === 'ads' || fn === 'sku')) {
       const cfg = await getShopeeConfig(env);
       const syncRes = await syncShopeeFn(env, cfg, fn, selected, shops, days, {});
       if (syncRes.warnings.length) warnings.push(...syncRes.warnings);
       archive = await readArchivePayload(env, fn, selected, monthParam, shopFilter);
       syncedNow = true;
+    } else if (!archive.items.length && session.role === 'member') {
+      warnings.push('Arsip data belum disinkronkan oleh Admin.');
     }
 
     if (fn === 'livestream' && !archive.items.length) {
@@ -681,7 +1040,7 @@ async function handleApi(request, url, env) {
     const fn = String(body.fn || '').toLowerCase();
     const records = Array.isArray(body.records) ? body.records : [];
     const campaigns = Array.isArray(body.campaigns) ? body.campaigns : [];
-    if (!['returns', 'ads', 'livestream', 'video'].includes(fn)) {
+    if (!['returns', 'ads', 'livestream', 'video', 'sku'].includes(fn)) {
       return jsonRes({ ok: false, error: 'Fungsi import tidak valid.' }, 400);
     }
     if (!records.length) {
@@ -711,12 +1070,44 @@ function archiveCampaignKey(shopId, ym) {
   return `shopee:archive:campaigns:${shopId}:${ym}`;
 }
 
+function skuBucketKey(shopId) {
+  return `shopee:sku:${shopId}`;
+}
+
 function recordUniqueId(fn, rec) {
   if (rec.id) return String(rec.id);
   const sid = String(rec.shop_id || '');
   if (fn === 'returns') return `${sid}|${rec.return_sn || rec.order_sn || rec.date || ''}`;
   if (fn === 'ads') return `${sid}|${rec.date || ''}`;
+  if (fn === 'sku') return `${sid}|${rec.item_id || ''}|${rec.model_id || '0'}`;
   return `${sid}|${rec.session_id || rec.video_id || rec.date || ''}|${rec.title || ''}`;
+}
+
+async function saveSkuCatalog(env, records) {
+  const index = await kvGetJson(env, KV_KEYS.SKU_INDEX, { shopIds: [], lastSync: '' });
+  const grouped = new Map();
+  records.forEach((r) => {
+    const sid = String(r.shop_id || 'manual');
+    if (!grouped.has(sid)) grouped.set(sid, []);
+    grouped.get(sid).push({ ...r, id: recordUniqueId('sku', r), shop_id: sid });
+  });
+  const shopSet = new Set(index.shopIds || []);
+  for (const [sid, rows] of grouped.entries()) {
+    const key = skuBucketKey(sid);
+    const existing = await kvGetJson(env, key, []);
+    const byId = new Map(existing.map((x) => [recordUniqueId('sku', x), x]));
+    rows.forEach((x) => byId.set(recordUniqueId('sku', x), x));
+    const merged = Array.from(byId.values()).sort((a, b) =>
+      String(a.product_name || '').localeCompare(String(b.product_name || '')) ||
+      String(a.variant_name || '').localeCompare(String(b.variant_name || ''))
+    );
+    await kvPutJson(env, key, merged);
+    shopSet.add(sid);
+  }
+  index.shopIds = Array.from(shopSet);
+  index.lastSync = new Date().toISOString();
+  await kvPutJson(env, KV_KEYS.SKU_INDEX, index);
+  return [];
 }
 
 async function getArchiveIndex(env) {
@@ -727,7 +1118,22 @@ async function getArchiveIndex(env) {
   });
 }
 
+function isExcludedReturnRow(r) {
+  if (!r) return true;
+  if (r.record_type === 'PENGIRIMAN_GAGAL') {
+    const tr = String(r.text_reason || '').trim();
+    if (/^(unpaid order|unpaid|seller did not ship|other|)$/i.test(tr)) return true;
+  }
+  if (r.record_type !== 'PENGIRIMAN_GAGAL' && String(r.status || '').toUpperCase() === 'CANCELLED') {
+    return true;
+  }
+  return false;
+}
+
 async function upsertArchiveBatch(env, fn, records, campaignSummaries = []) {
+  if (fn === 'sku') {
+    return saveSkuCatalog(env, records);
+  }
   const index = await getArchiveIndex(env);
   if (!index.monthsByFn) index.monthsByFn = {};
   if (!index.shopIdsByFn) index.shopIdsByFn = {};
@@ -752,7 +1158,8 @@ async function upsertArchiveBatch(env, fn, records, campaignSummaries = []) {
   for (const { shopId, ym, rows } of grouped.values()) {
     const key = archiveBucketKey(fn, shopId, ym);
     const existing = await kvGetJson(env, key, []);
-    const byId = new Map(existing.map((r) => [recordUniqueId(fn, r), r]));
+    const filteredExisting = fn === 'returns' ? existing.filter((r) => !isExcludedReturnRow(r)) : existing;
+    const byId = new Map(filteredExisting.map((r) => [recordUniqueId(fn, r), r]));
     rows.forEach((r) => byId.set(r.id, r));
     const merged = Array.from(byId.values()).sort((a, b) =>
       String(b.date || '').localeCompare(String(a.date || ''))
@@ -796,6 +1203,54 @@ async function upsertArchiveBatch(env, fn, records, campaignSummaries = []) {
 
 async function readArchivePayload(env, fn, selectedShops, requestedMonth, shopFilter = 'all') {
   const index = await getArchiveIndex(env);
+  if (fn === 'sku') {
+    const skuIndex = await kvGetJson(env, KV_KEYS.SKU_INDEX, { shopIds: [], lastSync: '' });
+    const shopIds = new Set(
+      shopFilter && shopFilter !== 'all'
+        ? [String(shopFilter)]
+        : [...selectedShops.map((s) => String(s.shop_id)), ...(skuIndex.shopIds || []).map(String)]
+    );
+    const items = [];
+    for (const sid of shopIds) {
+      const bucket = await kvGetJson(env, skuBucketKey(sid), []);
+      bucket.forEach((r) => items.push(r));
+    }
+    // Cross-reference return & refund counts per item_id from up to 2 recent return months
+    const retMonths = Array.isArray((index.monthsByFn || {}).returns) ? index.monthsByFn.returns.slice(0, 2) : [];
+    const retStats = new Map();
+    if (items.length && retMonths.length) {
+      for (const sid of shopIds) {
+        for (const ym of retMonths) {
+          const rBucket = await kvGetJson(env, archiveBucketKey('returns', sid, ym), []);
+          rBucket.forEach((rt) => {
+            if (isExcludedReturnRow(rt)) return;
+            const iid = String(rt.item_id || '');
+            if (!iid) return;
+            const stU = String(rt.status || '').toUpperCase();
+            const isRef =
+              rt.category === 'refund' ||
+              (!rt.category && (/^(ACCEPTED|REFUND_PAID|COMPLETED)$/.test(stU) || (stU === 'CLOSED' && Number(rt.refund_amount || 0) > 0)));
+            const prev = retStats.get(iid) || { returnCount: 0, refundCount: 0 };
+            if (isRef) prev.refundCount += 1;
+            else prev.returnCount += 1;
+            retStats.set(iid, prev);
+          });
+        }
+      }
+      items.forEach((it) => {
+        const st = retStats.get(String(it.item_id || ''));
+        it.return_count = st ? st.returnCount : 0;
+        it.refund_count = st ? st.refundCount : 0;
+      });
+    }
+    return {
+      months: [],
+      month: 'all',
+      lastSync: skuIndex.lastSync || '',
+      items,
+      campaigns: [],
+    };
+  }
   const allMonths = Array.isArray((index.monthsByFn || {})[fn]) ? index.monthsByFn[fn] : [];
   const lastSync = (index.lastSyncByFn || {})[fn] || '';
   if (!allMonths.length) {
@@ -824,7 +1279,23 @@ async function readArchivePayload(env, fn, selectedShops, requestedMonth, shopFi
   for (const sid of shopIds) {
     for (const ym of targetMonths) {
       const bucket = await kvGetJson(env, archiveBucketKey(fn, sid, ym), []);
-      bucket.forEach((r) => items.push(r));
+      if (fn === 'returns') {
+        bucket.forEach((r) => {
+          if (isExcludedReturnRow(r)) return;
+          const stU = String(r.status || 'UNKNOWN').toUpperCase();
+          const refA = Number(r.refund_amount || 0);
+          const isRef = /^(ACCEPTED|REFUND_PAID|COMPLETED)$/.test(stU) || (stU === 'CLOSED' && refA > 0);
+          items.push({
+            ...r,
+            category: r.category || (isRef ? 'refund' : 'return'),
+            record_type: r.record_type || (r.reason === 'PENGIRIMAN_GAGAL' ? 'PENGIRIMAN_GAGAL' : 'RETURN_REFUND'),
+            order_amount: Number(r.order_amount || r.amount_before_discount || r.refund_amount || 0),
+            product_url: r.product_url || (r.item_id && r.shop_id ? `https://shopee.co.id/product/${r.shop_id}/${r.item_id}/` : ''),
+          });
+        });
+      } else {
+        bucket.forEach((r) => items.push(r));
+      }
       if (fn === 'ads') {
         const camps = await kvGetJson(env, archiveCampaignKey(sid, ym), []);
         camps.forEach((c) => {
@@ -886,21 +1357,29 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
   const records = [];
   const campaignSummaries = [];
   const warnings = [];
+  const subreqBudget = { used: 0, limit: 38 };
+  const canCall = () => subreqBudget.used < subreqBudget.limit;
+  const countedShopCall = async (shop, path, method, params = {}, bodyObj = null) => {
+    subreqBudget.used++;
+    return shopeeShopCall(cfg, shop, path, method, params, bodyObj);
+  };
 
   for (const rawShop of selected) {
     let shop = rawShop;
     try {
+      const needRefresh = !rawShop.expire_at || rawShop.expire_at - nowSec <= 300;
+      if (needRefresh) subreqBudget.used++;
       shop = await ensureValidShopToken(env, cfg, rawShop, allShops);
       if (fn === 'returns') {
         const seenRtn = new Map();
+        const returnOrderSns = new Set();
         const chunkSec = 14 * 86400;
         let winEnd = nowSec;
-        while (winEnd > fromSec) {
+        while (winEnd > fromSec && canCall()) {
           const winStart = Math.max(fromSec, winEnd - chunkSec);
           let pageNo = 0;
-          while (pageNo < 10) {
-            const res = await shopeeShopCall(
-              cfg,
+          while (pageNo < 8 && canCall()) {
+            const res = await countedShopCall(
               shop,
               '/api/v2/returns/get_return_list',
               'GET',
@@ -914,6 +1393,7 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
             const list = (res.response && res.response.return) || [];
             list.forEach((rt) => {
               const itemsArr = Array.isArray(rt.item) ? rt.item : [];
+              const firstItem = itemsArr[0] || {};
               const qty = itemsArr.length
                 ? itemsArr.reduce((sum, it) => sum + Number(it.amount || 0), 0)
                 : Number(rt.item_count || 1);
@@ -922,28 +1402,52 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
                 .filter(Boolean)
                 .slice(0, 3)
                 .join(' + ') || '-';
+              const itemId = firstItem.item_id ? String(firstItem.item_id) : '';
+              const itemSku = String(firstItem.item_sku || '');
+              const modelSku = String(firstItem.model_sku || '');
+              const modelName = String(firstItem.model_name || '');
+              const productUrl = itemId ? `https://shopee.co.id/product/${shop.shop_id}/${itemId}/` : '';
+              const itemsSum = itemsArr.reduce((s, it) => s + Number(it.item_price || 0) * Number(it.amount || 1), 0);
+              const refundAmt = Number(rt.refund_amount || 0);
+              const orderAmt = Number(rt.amount_before_discount || 0) || itemsSum || refundAmt;
+              const stUpper = String(rt.status || 'UNKNOWN').toUpperCase();
+              if (stUpper === 'CANCELLED') return;
+              const isRefund =
+                /^(ACCEPTED|REFUND_PAID|COMPLETED)$/.test(stUpper) ||
+                (stUpper === 'CLOSED' && refundAmt > 0);
+              const category = isRefund ? 'refund' : 'return';
               const dt = new Date((rt.create_time || rt.update_time || nowSec) * 1000).toISOString().slice(0, 10);
-              const key = `${shop.shop_id}|${rt.return_sn || (rt.order_sn + '_' + rt.create_time)}`;
+              const orderSn = String(rt.order_sn || '');
+              if (orderSn) returnOrderSns.add(orderSn);
+              const key = `${shop.shop_id}|${rt.return_sn || (orderSn + '_' + rt.create_time)}`;
               seenRtn.set(key, {
                 id: key,
+                category,
+                record_type: 'RETURN_REFUND',
                 return_sn: String(rt.return_sn || ''),
-                order_sn: String(rt.order_sn || ''),
+                order_sn: orderSn,
                 shop_id: String(shop.shop_id),
                 shop_name: shop.shop_name,
                 create_time: Number(rt.create_time || 0),
                 update_time: Number(rt.update_time || 0),
                 date: dt,
                 month: dt.slice(0, 7),
-                status: String(rt.status || 'UNKNOWN'),
+                status: stUpper,
                 reason: String(rt.reason || 'UNKNOWN'),
                 text_reason: String(rt.text_reason || rt.reason || '-'),
                 dispute_reason: Array.isArray(rt.dispute_reason)
                   ? rt.dispute_reason.join(', ')
                   : String(rt.dispute_reason || ''),
                 return_solution: String(rt.return_solution ?? ''),
+                item_id: itemId,
+                item_sku: itemSku,
+                model_sku: modelSku,
+                model_name: modelName,
                 product_name: productName,
+                product_url: productUrl,
                 qty,
-                refund_amount: Number(rt.refund_amount || 0),
+                refund_amount: refundAmt,
+                order_amount: orderAmt,
                 amount_before_discount: Number(rt.amount_before_discount || 0),
                 synced_at: nowIso,
               });
@@ -953,7 +1457,259 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
           }
           winEnd = winStart;
         }
+
+        // Lengkapi nominal / item_id retur yang masih 0 dari get_order_detail, serta tarik Pengiriman Gagal (CANCELLED setelah kirim)
+        const returnRowsByOsn = new Map();
+        const detailOrderSns = [];
+        const detailSeen = new Set();
+        seenRtn.forEach((row) => {
+          if (!row.order_sn) return;
+          if (!returnRowsByOsn.has(row.order_sn)) returnRowsByOsn.set(row.order_sn, []);
+          returnRowsByOsn.get(row.order_sn).push(row);
+          if ((!row.order_amount || !row.item_id || !row.product_name || row.product_name === '-') && !detailSeen.has(row.order_sn)) {
+            detailSeen.add(row.order_sn);
+            detailOrderSns.push(row.order_sn);
+          }
+        });
+
+        const failedOrderSns = [];
+        try {
+          const orderScanEnd = nowSec;
+          const orderScanStart = Math.max(fromSec, nowSec - Math.min(days, 30) * 86400);
+          let wEnd = orderScanEnd;
+          while (wEnd > orderScanStart && canCall()) {
+            const wStart = Math.max(orderScanStart, wEnd - chunkSec);
+            let cursor = '';
+            let pageLoop = 0;
+            while (pageLoop < 4 && canCall()) {
+              const oRes = await countedShopCall(shop, '/api/v2/order/get_order_list', 'GET', {
+                time_range_field: 'update_time',
+                time_from: wStart,
+                time_to: wEnd,
+                page_size: 100,
+                cursor,
+                order_status: 'CANCELLED',
+              });
+              const resp = oRes.response || {};
+              const oList = Array.isArray(resp.order_list) ? resp.order_list : [];
+              oList.forEach((o) => {
+                const osn = String(o.order_sn || '');
+                if (osn && !returnOrderSns.has(osn) && !detailSeen.has(osn)) {
+                  detailSeen.add(osn);
+                  failedOrderSns.push(osn);
+                  detailOrderSns.push(osn);
+                }
+              });
+              if (!resp.more || !resp.next_cursor || oList.length < 100) break;
+              cursor = String(resp.next_cursor);
+              pageLoop++;
+            }
+            wEnd = wStart;
+          }
+        } catch (ordErr) {
+          warnings.push(`${shop.shop_name} (scan Pengiriman Gagal): ${ordErr instanceof Error ? ordErr.message : String(ordErr)}`);
+        }
+
+        const failedSet = new Set(failedOrderSns);
+        for (let i = 0; i < detailOrderSns.length && canCall(); i += 50) {
+          try {
+            const chunk = detailOrderSns.slice(i, i + 50);
+            const dRes = await countedShopCall(shop, '/api/v2/order/get_order_detail', 'GET', {
+              order_sn_list: chunk.join(','),
+              response_optional_fields: 'item_list,total_amount,cancel_by,cancel_reason,buyer_cancel_reason,pay_time,package_list',
+            });
+            const orders = (dRes.response && dRes.response.order_list) || [];
+            orders.forEach((ord) => {
+              const osn = String(ord.order_sn || '');
+              if (!osn) return;
+              const itemList = Array.isArray(ord.item_list) ? ord.item_list : [];
+              const firstIt = itemList[0] || {};
+              const qty = itemList.reduce((s, it) => s + Number(it.model_quantity_purchased || 1), 0) || 1;
+              const itemSum = itemList.reduce((s, it) => s + Number(it.model_discounted_price || it.model_original_price || 0) * Number(it.model_quantity_purchased || 1), 0);
+              const ordAmt = Number(ord.total_amount || 0) || itemSum;
+              const itemId = firstIt.item_id ? String(firstIt.item_id) : '';
+              const productName = itemList.map((it) => String(it.item_name || '').trim()).filter(Boolean).slice(0, 3).join(' + ') || '-';
+              const pUrl = itemId ? `https://shopee.co.id/product/${shop.shop_id}/${itemId}/` : '';
+
+              // 1) Enrich return_list rows that had 0 amount or missing item_id
+              if (returnRowsByOsn.has(osn)) {
+                returnRowsByOsn.get(osn).forEach((row) => {
+                  if (!row.order_amount && ordAmt > 0) row.order_amount = ordAmt;
+                  if (!row.item_id && itemId) row.item_id = itemId;
+                  if (!row.item_sku && firstIt.item_sku) row.item_sku = String(firstIt.item_sku);
+                  if (!row.model_sku && firstIt.model_sku) row.model_sku = String(firstIt.model_sku);
+                  if (!row.model_name && firstIt.model_name) row.model_name = String(firstIt.model_name);
+                  if ((!row.product_name || row.product_name === '-') && productName !== '-') row.product_name = productName;
+                  if (!row.product_url && pUrl) row.product_url = pUrl;
+                  if (!row.qty && qty) row.qty = qty;
+                });
+              }
+
+              // 2) Record shipped-then-failed-delivery CANCELLED orders
+              if (!failedSet.has(osn) || returnOrderSns.has(osn)) return;
+              const st = String(ord.order_status || 'CANCELLED');
+              const cReason = String(ord.cancel_reason || ord.buyer_cancel_reason || '');
+              const cBy = String(ord.cancel_by || '').toLowerCase();
+              const pkgs = Array.isArray(ord.package_list) ? ord.package_list : [];
+              const hasFailLogistics = pkgs.some((p) => p && /DELIVERY_FAILED|LOGISTICS_LOST|TO_RETURN|RETURN/i.test(String(p.logistics_status || '')));
+              const isExplicitUnshipped = /unpaid|did not ship|seller_cancel|buyer|out of stock|inactive|duplicate|^other$/i.test(cReason);
+              const isDeliveryFailReason = /failed delivery|fail|undeliver|unsuccess|lost in transit|damag|reject|refus|gagal|kirim|hilang|tolak|returned/i.test(cReason);
+              if (st === 'CANCELLED' && (isExplicitUnshipped || (!isDeliveryFailReason && !hasFailLogistics))) {
+                return; // Abaikan unpaid, batal sebelum kirim, atau alasan non-gagal kirim
+              }
+              const dt = new Date((ord.update_time || ord.create_time || nowSec) * 1000).toISOString().slice(0, 10);
+              const key = `${shop.shop_id}|FAIL_${osn}`;
+              seenRtn.set(key, {
+                id: key,
+                category: 'return',
+                record_type: 'PENGIRIMAN_GAGAL',
+                return_sn: 'FAIL-' + osn.slice(-8),
+                order_sn: osn,
+                shop_id: String(shop.shop_id),
+                shop_name: shop.shop_name,
+                create_time: Number(ord.create_time || 0),
+                update_time: Number(ord.update_time || 0),
+                date: dt,
+                month: dt.slice(0, 7),
+                status: st,
+                reason: 'PENGIRIMAN_GAGAL',
+                text_reason: cReason || 'Pengiriman gagal / barang dikembalikan atau hilang ekspedisi',
+                dispute_reason: cBy ? ('Cancel by: ' + cBy) : '',
+                return_solution: 'FAILED_DELIVERY',
+                item_id: itemId,
+                item_sku: String(firstIt.item_sku || ''),
+                model_sku: String(firstIt.model_sku || ''),
+                model_name: String(firstIt.model_name || ''),
+                product_name: productName,
+                product_url: pUrl,
+                qty,
+                refund_amount: 0,
+                order_amount: ordAmt,
+                amount_before_discount: ordAmt,
+                synced_at: nowIso,
+              });
+            });
+          } catch (detErr) {
+            warnings.push(`${shop.shop_name} (detail pesanan): ${detErr instanceof Error ? detErr.message : String(detErr)}`);
+          }
+        }
+
+        if (!canCall()) {
+          warnings.push(`${shop.shop_name}: Sebagian halaman pesanan dilewati agar sesuai kuota subrequest Cloudflare (pilih 1 toko atau rentang 15–30 hari untuk sync penuh).`);
+        }
         seenRtn.forEach((v) => records.push(v));
+      } else if (fn === 'sku') {
+        const itemIds = [];
+        for (const stCode of ['NORMAL', 'UNLIST']) {
+          let offset = 0;
+          let loops = 0;
+          while (loops < 3 && canCall()) {
+            const listRes = await countedShopCall(shop, '/api/v2/product/get_item_list', 'GET', {
+              offset,
+              page_size: 100,
+              item_status: stCode,
+            });
+            const resp = listRes.response || {};
+            const arr = Array.isArray(resp.item) ? resp.item : [];
+            arr.forEach((it) => {
+              if (it && it.item_id) itemIds.push(it.item_id);
+            });
+            if (!resp.has_next_page || arr.length < 100) break;
+            offset = Number(resp.next_offset || offset + 100);
+            loops++;
+          }
+        }
+        const uniqueItemIds = Array.from(new Set(itemIds));
+        const baseItems = [];
+        for (let i = 0; i < uniqueItemIds.length && canCall(); i += 50) {
+          const chunk = uniqueItemIds.slice(i, i + 50);
+          const baseRes = await countedShopCall(shop, '/api/v2/product/get_item_base_info', 'GET', {
+            item_id_list: chunk.join(','),
+            need_tax_info: false,
+            need_complaint_policy: false,
+          });
+          const list = (baseRes.response && baseRes.response.item_list) || [];
+          list.forEach((it) => baseItems.push(it));
+        }
+
+        for (const it of baseItems) {
+          const iid = String(it.item_id || '');
+          const productUrl = iid ? `https://shopee.co.id/product/${shop.shop_id}/${iid}/` : '';
+          const imageUrl = (it.image && Array.isArray(it.image.image_url_list) && it.image.image_url_list[0]) || '';
+          const basePriceInfo = (Array.isArray(it.price_info) && it.price_info[0]) || {};
+          const basePrice = Number(basePriceInfo.current_price || basePriceInfo.original_price || 0);
+          const stockSummary = it.stock_info_v2 && it.stock_info_v2.summary_info ? Number(it.stock_info_v2.summary_info.total_available_stock || 0) : 0;
+
+          let addedVariants = false;
+          if (it.has_model && canCall()) {
+            try {
+              const modRes = await countedShopCall(shop, '/api/v2/product/get_model_list', 'GET', { item_id: iid });
+              const mResp = modRes.response || {};
+              const tierVars = Array.isArray(mResp.tier_variation) ? mResp.tier_variation : [];
+              const models = Array.isArray(mResp.model) ? mResp.model : [];
+              models.forEach((m) => {
+                const tierNames = Array.isArray(m.tier_index)
+                  ? m.tier_index.map((optIdx, tIdx) => {
+                      const opts = (tierVars[tIdx] && tierVars[tIdx].option_list) || [];
+                      return (opts[optIdx] && opts[optIdx].option) || '';
+                    }).filter(Boolean)
+                  : [];
+                const mPriceInfo = (Array.isArray(m.price_info) && m.price_info[0]) || {};
+                const mPrice = Number(mPriceInfo.current_price || mPriceInfo.original_price || basePrice);
+                const mStock = m.stock_info_v2 && m.stock_info_v2.summary_info
+                  ? Number(m.stock_info_v2.summary_info.total_available_stock || 0)
+                  : 0;
+                const mid = String(m.model_id || '0');
+                records.push({
+                  id: `${shop.shop_id}|${iid}|${mid}`,
+                  shop_id: String(shop.shop_id),
+                  shop_name: shop.shop_name,
+                  kanal: 'Shopee',
+                  item_id: iid,
+                  model_id: mid,
+                  sku_code: String(m.model_sku || it.item_sku || ('ITEM-' + iid)),
+                  item_sku: String(it.item_sku || ''),
+                  product_name: String(it.item_name || ''),
+                  variant_name: String(m.model_name || tierNames.join(' / ') || '-'),
+                  price: mPrice,
+                  stock: mStock,
+                  status: String(it.item_status || 'NORMAL'),
+                  has_model: true,
+                  product_url: productUrl,
+                  image_url: imageUrl,
+                  synced_at: nowIso,
+                });
+                addedVariants = true;
+              });
+            } catch {
+              // Fallback to item-level SKU below
+            }
+          }
+          if (!addedVariants) {
+            records.push({
+              id: `${shop.shop_id}|${iid}|0`,
+              shop_id: String(shop.shop_id),
+              shop_name: shop.shop_name,
+              kanal: 'Shopee',
+              item_id: iid,
+              model_id: '0',
+              sku_code: String(it.item_sku || ('ITEM-' + iid)),
+              item_sku: String(it.item_sku || ''),
+              product_name: String(it.item_name || ''),
+              variant_name: it.has_model ? '(Multi-varian)' : '-',
+              price: basePrice,
+              stock: stockSummary,
+              status: String(it.item_status || 'NORMAL'),
+              has_model: Boolean(it.has_model),
+              product_url: productUrl,
+              image_url: imageUrl,
+              synced_at: nowIso,
+            });
+          }
+        }
+        if (!canCall()) {
+          warnings.push(`${shop.shop_name}: Sebagian detail varian SKU dilewati agar sesuai batas subrequest (pilih 1 toko jika katalog sangat besar).`);
+        }
       } else if (fn === 'ads') {
         const seenAds = new Map();
         const chunkSec = 27 * 86400;
@@ -1260,31 +2016,44 @@ function buildShopeeDemoPayload(fn, shopFilter, monthFilter, days) {
       const dt = `${ym}-${dd}`;
       const st = shops[i % shops.length];
       if (fn === 'returns') {
-        const statuses = ['ACCEPTED', 'SELLER_DISPUTE', 'REQUESTED', 'CLOSED', 'PROCESSING'];
+        const statuses = ['ACCEPTED', 'SELLER_DISPUTE', 'REQUESTED', 'TO_RETURN', 'PROCESSING'];
         const reasons = [
+          { code: 'PENGIRIMAN_GAGAL', text: 'Pengiriman gagal / paket kembali ke gudang' },
           { code: 'DAMAGED_PARCEL', text: 'Kemasan bocor / rusak saat ekspedisi' },
           { code: 'WRONG_ITEM', text: 'Salah kirim varian produk' },
-          { code: 'NOT_RECEIVED', text: 'Paket belum diterima pembeli' },
           { code: 'CHANGE_MIND', text: 'Pembeli berubah pikiran / salah order' },
         ];
-        const rsn = reasons[(i + mIdx) % reasons.length];
+        const stCode = statuses[i % statuses.length];
+        const isFailed = stCode === 'TO_RETURN';
+        const rsn = isFailed ? reasons[0] : reasons[1 + ((i + mIdx) % (reasons.length - 1))];
+        const isRefund = stCode === 'ACCEPTED';
+        const demoItemId = i % 2 === 0 ? '49354603277' : '49354603299';
+        const orderAmt = 185000 + (i % 3) * 90000;
         allItems.push({
-          id: `${st.id}|RTN${ym.replace('-', '')}${1040 + i}`,
-          return_sn: `RTN${ym.replace('-', '')}${String(1040 + i)}`,
+          id: `${st.id}|${isFailed ? 'FAIL' : 'RTN'}${ym.replace('-', '')}${1040 + i}`,
+          category: isRefund ? 'refund' : 'return',
+          record_type: isFailed ? 'PENGIRIMAN_GAGAL' : 'RETURN_REFUND',
+          return_sn: `${isFailed ? 'FAIL' : 'RTN'}${ym.replace('-', '')}${String(1040 + i)}`,
           order_sn: `${ym.replace('-', '').slice(2)}${dd}${String(8840 + i)}XY`,
           shop_id: st.id,
           shop_name: st.name,
           month: ym,
           date: dt,
-          status: statuses[i % statuses.length],
+          status: stCode,
           reason: rsn.code,
           text_reason: rsn.text,
-          dispute_reason: statuses[i % statuses.length] === 'SELLER_DISPUTE' ? 'Bukti packing video lengkap' : '',
-          return_solution: 'RETURN_REFUND',
+          dispute_reason: stCode === 'SELLER_DISPUTE' ? 'Bukti packing video lengkap' : '',
+          return_solution: isFailed ? 'FAILED_DELIVERY' : 'RETURN_REFUND',
+          item_id: demoItemId,
+          item_sku: i % 2 === 0 ? 'ZYM-ESS-200' : 'ZYM-FEM-200',
+          model_sku: i % 2 === 0 ? 'ZYM-ESS-1BTL' : 'ZYM-FEM-1BTL',
+          model_name: '1 Botol 200ml',
           product_name: i % 2 === 0 ? 'Zymuno Madu Herbal 200ml' : 'Zymuno For Femme 200ml',
+          product_url: `https://shopee.co.id/product/${st.id}/${demoItemId}/`,
           qty: 1 + (i % 2),
-          refund_amount: 165000 + (i % 3) * 85000,
-          amount_before_discount: 195000 + (i % 3) * 90000,
+          refund_amount: isRefund ? orderAmt : 0,
+          order_amount: orderAmt,
+          amount_before_discount: orderAmt,
         });
       } else if (fn === 'ads') {
         const gmvMaxExp = 240000 + (i % 4) * 55000;
@@ -1375,6 +2144,51 @@ function buildShopeeDemoPayload(fn, shopFilter, monthFilter, days) {
       });
     }
   });
+
+  if (fn === 'sku') {
+    const skuDemo = [];
+    shops.forEach((st, sIdx) => {
+      [
+        { iid: '49354603277', mid: '101', sku: 'ZYM-ESS-1BTL', prod: 'Zymuno Madu Herbal 200ml Original', var: '1 Botol 200ml', price: 145000, stock: 840 - sIdx * 120, ret: 14, ref: 6 },
+        { iid: '49354603277', mid: '102', sku: 'ZYM-ESS-2BTL', prod: 'Zymuno Madu Herbal 200ml Original', var: 'Paket 2 Botol', price: 275000, stock: 410 - sIdx * 60, ret: 14, ref: 6 },
+        { iid: '49354603299', mid: '201', sku: 'ZYM-FEM-1BTL', prod: 'Zymuno For Femme 200ml Herbal Kewanitaan', var: '1 Botol 200ml', price: 155000, stock: 520 - sIdx * 80, ret: 7, ref: 4 },
+        { iid: '49354603311', mid: '301', sku: 'ZYM-MEN-1BTL', prod: 'Zymuno For Men 200ml Stamina Pria', var: '1 Botol 200ml', price: 160000, stock: 315 - sIdx * 40, ret: 3, ref: 2 },
+      ].forEach((row) => {
+        skuDemo.push({
+          id: `${st.id}|${row.iid}|${row.mid}`,
+          shop_id: st.id,
+          shop_name: st.name,
+          kanal: 'Shopee',
+          item_id: row.iid,
+          model_id: row.mid,
+          sku_code: row.sku,
+          item_sku: row.sku.slice(0, 7),
+          product_name: row.prod,
+          variant_name: row.var,
+          price: row.price,
+          stock: row.stock,
+          status: 'NORMAL',
+          has_model: true,
+          return_count: row.ret,
+          refund_count: row.ref,
+          product_url: `https://shopee.co.id/product/${st.id}/${row.iid}/`,
+          synced_at: '2026-12-17T10:30:00Z',
+        });
+      });
+    });
+    return {
+      ok: true,
+      fn: 'sku',
+      connected: true,
+      isDemo: true,
+      months: [],
+      month: 'all',
+      lastSync: '2026-12-17T10:30:00Z',
+      items: skuDemo,
+      campaigns: [],
+      warnings: ['Menampilkan katalog SKU Sandbox Demo untuk uji fitur Database SKU.'],
+    };
+  }
 
   const filteredItems = effectiveMonth === 'all' ? allItems : allItems.filter((it) => it.month === effectiveMonth);
   const filteredCamps = effectiveMonth === 'all' ? campList : campList.filter((c) => c.month === effectiveMonth);

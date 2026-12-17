@@ -386,6 +386,11 @@
     return Boolean(s && s.user && s.user.role === 'reviewer');
   }
 
+  function isAdminRole() {
+    const s = getSession();
+    return Boolean(s && s.user && s.user.role === 'admin');
+  }
+
   async function apiJson(path, opts) {
     const sess = getSession();
     const headers = Object.assign(
@@ -436,7 +441,64 @@
     }
   }
 
+  async function getGoogleAuthConfig() {
+    return apiJson('/api/auth/google-config', { method: 'GET' });
+  }
+
+  async function loginWithGoogle(credential) {
+    const res = await apiJson('/api/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({ credential }),
+    });
+    const session = { token: res.token, user: res.user };
+    setSession(session);
+    return session;
+  }
+
+  function sendHeartbeat(page, force) {
+    const sess = getSession();
+    if (!sess) return Promise.resolve({ ok: false });
+    return apiJson('/api/auth/heartbeat', {
+      method: 'POST',
+      body: JSON.stringify({ page: page || 'overview', force: Boolean(force) }),
+    });
+  }
+
+  function getOnlinePresence() {
+    return apiJson('/api/auth/presence', { method: 'GET' });
+  }
+
+  function getAuthUsers() {
+    return apiJson('/api/auth/users', { method: 'GET' });
+  }
+
+  function saveAuthUser(payload) {
+    return apiJson('/api/auth/users', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  }
+
+  function deleteAuthUser(id) {
+    return apiJson('/api/auth/users?id=' + encodeURIComponent(id), { method: 'DELETE' });
+  }
+
+  function saveGoogleAuthConfig(clientId) {
+    return apiJson('/api/auth/users', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'google_config', clientId: String(clientId || '').trim() }),
+    });
+  }
+
   function logout() {
+    const sess = getSession();
+    if (sess && sess.token) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + sess.token },
+        keepalive: true,
+      }).catch(() => {});
+    }
     setSession(null);
   }
 
@@ -703,7 +765,7 @@
       { method: 'GET' }
     ).then(async (res) => {
       // Auto-sync initial batch to Google Sheet (Opsi B) non-blockingly for admin
-      if (!res.isDemo && !isReviewerRole()) {
+      if (!res.isDemo && isAdminRole()) {
         if (res.syncedNow && Array.isArray(res.items) && res.items.length) {
           saveShopeeArchiveToSheet(fn, res.items, res.campaigns).catch(() => {});
         } else if ((!res.items || !res.items.length) && getConfig().appsScriptUrl) {
@@ -735,7 +797,7 @@
     });
   }
   async function getShopeeArchiveFromSheet(opts) {
-    if (isReviewerRole() || !getConfig().appsScriptUrl) return { ok: false, items: [] };
+    if (!isAdminRole() || !getConfig().appsScriptUrl) return { ok: false, items: [] };
     return apiPost('getShopeeArchive', {
       fn: (opts && opts.fn) || '',
       month: (opts && opts.month) || '',
@@ -743,7 +805,7 @@
     });
   }
   async function saveShopeeArchiveToSheet(fn, records, campaigns, fileMeta) {
-    if (isReviewerRole() || !getConfig().appsScriptUrl || !Array.isArray(records) || !records.length) {
+    if (!isAdminRole() || !getConfig().appsScriptUrl || !Array.isArray(records) || !records.length) {
       return { ok: false, skipped: true };
     }
     const payloadRecords = records.map((r, idx) => {
@@ -771,7 +833,7 @@
       }),
     });
     let sheetResult = null;
-    if (!isReviewerRole() && Array.isArray(res.touchedItems) && res.touchedItems.length && getConfig().appsScriptUrl) {
+    if (isAdminRole() && Array.isArray(res.touchedItems) && res.touchedItems.length && getConfig().appsScriptUrl) {
       try {
         sheetResult = await saveShopeeArchiveToSheet(fn, res.touchedItems, res.campaigns);
       } catch (e) {
@@ -834,7 +896,16 @@
     // Auth & Shopee API Gateway
     getSession: getSession,
     isReviewerRole: isReviewerRole,
+    isAdminRole: isAdminRole,
     login: login,
+    getGoogleAuthConfig: getGoogleAuthConfig,
+    loginWithGoogle: loginWithGoogle,
+    sendHeartbeat: sendHeartbeat,
+    getOnlinePresence: getOnlinePresence,
+    getAuthUsers: getAuthUsers,
+    saveAuthUser: saveAuthUser,
+    deleteAuthUser: deleteAuthUser,
+    saveGoogleAuthConfig: saveGoogleAuthConfig,
     verifySession: verifySession,
     logout: logout,
     getShopeeConfig: getShopeeConfig,
