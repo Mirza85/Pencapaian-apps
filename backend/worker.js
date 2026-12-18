@@ -1425,6 +1425,10 @@ function ddMmYyyyFromSec(sec) {
   return new Date(sec * 1000).toISOString().slice(0, 10).split('-').reverse().join('-');
 }
 
+function wibDateFromSec(sec) {
+  return new Date((Number(sec || 0) + 7 * 3600) * 1000).toISOString().slice(0, 10);
+}
+
 function normalizeDdMmYyyyToIso(rawDt) {
   const s = String(rawDt || '').trim();
   if (/^\d{2}-\d{2}-\d{4}$/.test(s)) return s.split('-').reverse().join('-');
@@ -1438,7 +1442,7 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
   const records = [];
   const campaignSummaries = [];
   const warnings = [];
-  const subreqBudget = { used: 0, limit: 38 };
+  const subreqBudget = { used: 0, limit: 43 };
   const canCall = () => subreqBudget.used < subreqBudget.limit;
   const countedShopCall = async (shop, path, method, params = {}, bodyObj = null) => {
     subreqBudget.used++;
@@ -1490,14 +1494,14 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
               const productUrl = itemId ? `https://shopee.co.id/product/${shop.shop_id}/${itemId}/` : '';
               const itemsSum = itemsArr.reduce((s, it) => s + Number(it.item_price || 0) * Number(it.amount || 1), 0);
               const refundAmt = Number(rt.refund_amount || 0);
-              const orderAmt = Number(rt.amount_before_discount || 0) || itemsSum || refundAmt;
+              const orderAmt = refundAmt || itemsSum || Number(rt.amount_before_discount || 0);
               const stUpper = String(rt.status || 'UNKNOWN').toUpperCase();
               if (stUpper === 'CANCELLED') return;
               const isRefund =
                 /^(ACCEPTED|REFUND_PAID|COMPLETED)$/.test(stUpper) ||
                 (stUpper === 'CLOSED' && refundAmt > 0);
               const category = isRefund ? 'refund' : 'return';
-              const dt = new Date((rt.create_time || rt.update_time || nowSec) * 1000).toISOString().slice(0, 10);
+              const dt = wibDateFromSec(rt.create_time || rt.update_time || nowSec);
               const orderSn = String(rt.order_sn || '');
               if (orderSn) returnOrderSns.add(orderSn);
               const key = `${shop.shop_id}|${rt.return_sn || (orderSn + '_' + rt.create_time)}`;
@@ -1539,9 +1543,9 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
           winEnd = winStart;
         }
 
-        // Lengkapi nominal / item_id retur yang masih 0 dari get_order_detail, serta tarik Pengiriman Gagal (CANCELLED setelah kirim)
+        // 1) Prioritas pertama: lengkapi detail return_list yang masih 0 nominal / belum punya item_id
         const returnRowsByOsn = new Map();
-        const detailOrderSns = [];
+        const returnDetailSns = [];
         const detailSeen = new Set();
         seenRtn.forEach((row) => {
           if (!row.order_sn) return;
@@ -1549,27 +1553,28 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
           returnRowsByOsn.get(row.order_sn).push(row);
           if ((!row.order_amount || !row.item_id || !row.product_name || row.product_name === '-') && !detailSeen.has(row.order_sn)) {
             detailSeen.add(row.order_sn);
-            detailOrderSns.push(row.order_sn);
+            returnDetailSns.push(row.order_sn);
           }
         });
 
+        // 2) Prioritas kedua: tarik pesanan berstatus TO_RETURN (Pengiriman Gagal aktif kembali ke seller)
+        const orderScanEnd = nowSec;
+        const orderScanStart = Math.max(fromSec, nowSec - Math.min(days, 30) * 86400);
         const failedOrderSns = [];
-        try {
-          const orderScanEnd = nowSec;
-          const orderScanStart = Math.max(fromSec, nowSec - Math.min(days, 30) * 86400);
+        const scanOrderStatus = async (statusCode, maxPages) => {
           let wEnd = orderScanEnd;
           while (wEnd > orderScanStart && canCall()) {
             const wStart = Math.max(orderScanStart, wEnd - chunkSec);
             let cursor = '';
             let pageLoop = 0;
-            while (pageLoop < 4 && canCall()) {
+            while (pageLoop < maxPages && canCall()) {
               const oRes = await countedShopCall(shop, '/api/v2/order/get_order_list', 'GET', {
                 time_range_field: 'update_time',
                 time_from: wStart,
                 time_to: wEnd,
                 page_size: 100,
                 cursor,
-                order_status: 'CANCELLED',
+                order_status: statusCode,
               });
               const resp = oRes.response || {};
               const oList = Array.isArray(resp.order_list) ? resp.order_list : [];
@@ -1578,7 +1583,6 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
                 if (osn && !returnOrderSns.has(osn) && !detailSeen.has(osn)) {
                   detailSeen.add(osn);
                   failedOrderSns.push(osn);
-                  detailOrderSns.push(osn);
                 }
               });
               if (!resp.more || !resp.next_cursor || oList.length < 100) break;
@@ -1587,12 +1591,24 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
             }
             wEnd = wStart;
           }
+        };
+
+        try {
+          await scanOrderStatus('TO_RETURN', 6);
+        } catch (toRetErr) {
+          warnings.push(`${shop.shop_name} (scan TO_RETURN): ${toRetErr instanceof Error ? toRetErr.message : String(toRetErr)}`);
+        }
+        try {
+          await scanOrderStatus('CANCELLED', 4);
         } catch (ordErr) {
           warnings.push(`${shop.shop_name} (scan Pengiriman Gagal): ${ordErr instanceof Error ? ordErr.message : String(ordErr)}`);
         }
 
         const failedSet = new Set(failedOrderSns);
-        for (let i = 0; i < detailOrderSns.length && canCall(); i += 50) {
+        const detailOrderSns = [...returnDetailSns, ...failedOrderSns];
+        let skippedDetail = false;
+        for (let i = 0; i < detailOrderSns.length; i += 50) {
+          if (!canCall()) { skippedDetail = true; break; }
           try {
             const chunk = detailOrderSns.slice(i, i + 50);
             const dRes = await countedShopCall(shop, '/api/v2/order/get_order_detail', 'GET', {
@@ -1626,19 +1642,19 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
                 });
               }
 
-              // 2) Record shipped-then-failed-delivery CANCELLED orders
+              // 2) Record TO_RETURN or shipped-then-failed-delivery CANCELLED orders
               if (!failedSet.has(osn) || returnOrderSns.has(osn)) return;
-              const st = String(ord.order_status || 'CANCELLED');
+              const st = String(ord.order_status || 'CANCELLED').toUpperCase();
               const cReason = String(ord.cancel_reason || ord.buyer_cancel_reason || '');
               const cBy = String(ord.cancel_by || '').toLowerCase();
               const pkgs = Array.isArray(ord.package_list) ? ord.package_list : [];
-              const hasFailLogistics = pkgs.some((p) => p && /DELIVERY_FAILED|LOGISTICS_LOST|TO_RETURN|RETURN/i.test(String(p.logistics_status || '')));
+              const hasFailLogistics = pkgs.some((p) => p && /DELIVERY_FAILED|LOGISTICS_LOST|TO_RETURN|RETURN|FAILED_DELIVERY/i.test(String(p.logistics_status || '')));
               const isExplicitUnshipped = /unpaid|did not ship|seller_cancel|buyer|out of stock|inactive|duplicate|^other$/i.test(cReason);
               const isDeliveryFailReason = /failed delivery|fail|undeliver|unsuccess|lost in transit|damag|reject|refus|gagal|kirim|hilang|tolak|returned/i.test(cReason);
-              if (st === 'CANCELLED' && (isExplicitUnshipped || (!isDeliveryFailReason && !hasFailLogistics))) {
+              if (st !== 'TO_RETURN' && (isExplicitUnshipped || (!isDeliveryFailReason && !hasFailLogistics))) {
                 return; // Abaikan unpaid, batal sebelum kirim, atau alasan non-gagal kirim
               }
-              const dt = new Date((ord.update_time || ord.create_time || nowSec) * 1000).toISOString().slice(0, 10);
+              const dt = wibDateFromSec(ord.update_time || ord.create_time || nowSec);
               const key = `${shop.shop_id}|FAIL_${osn}`;
               seenRtn.set(key, {
                 id: key,
@@ -1654,7 +1670,7 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
                 month: dt.slice(0, 7),
                 status: st,
                 reason: 'PENGIRIMAN_GAGAL',
-                text_reason: cReason || 'Pengiriman gagal / barang dikembalikan atau hilang ekspedisi',
+                text_reason: cReason || (st === 'TO_RETURN' ? 'Pengiriman gagal / sedang proses retur (TO_RETURN)' : 'Pengiriman gagal / barang dikembalikan atau hilang ekspedisi'),
                 dispute_reason: cBy ? ('Cancel by: ' + cBy) : '',
                 return_solution: 'FAILED_DELIVERY',
                 item_id: itemId,
@@ -1675,8 +1691,8 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
           }
         }
 
-        if (!canCall()) {
-          warnings.push(`${shop.shop_name}: Sebagian halaman pesanan dilewati agar sesuai kuota subrequest Cloudflare (pilih 1 toko atau rentang 15–30 hari untuk sync penuh).`);
+        if (skippedDetail || !canCall()) {
+          warnings.push(`${shop.shop_name}: Sebagian halaman pesanan batal dilewati agar sesuai kuota subrequest Cloudflare (pilih rentang 15 hari untuk detail penuh).`);
         }
         seenRtn.forEach((v) => records.push(v));
       } else if (fn === 'sku') {

@@ -251,25 +251,80 @@
       state.syncing = true;
       r.syncBtn.disabled = true;
       r.syncBtn.textContent = 'Menyinkronkan...';
-      setStatus(pg, false, 'Menarik data terbaru ' + state.syncDays + ' hari dari Shopee API & mengarsipkan per bulan...');
-      hy.syncShopeeData({ fn: state.fn, shop_id: state.shopId, month: state.month, days: state.syncDays }).then(function (res) {
-        state.syncing = false;
-        r.syncBtn.disabled = false;
-        r.syncBtn.textContent = 'Sync Shopee';
-        state.lastData = res;
-        if (res.month) state.month = res.month;
-        populateArchiveMonths(res.months, res.month);
-        var shMsg = '';
-        if (res.sheetResult && res.sheetResult.ok) {
-          shMsg = ' • Arsip Google Sheet OK (' + res.sheetResult.inserted + ' baru, ' + res.sheetResult.updated + ' update)';
-        } else if (res.sheetResult && res.sheetResult.error) {
-          shMsg = ' • KV OK (Sheet belum diperbarui: ' + res.sheetResult.error + ')';
+
+      var shopsToSync = (state.shopId === 'all' && Array.isArray(state.shops) && state.shops.length > 1)
+        ? state.shops.slice()
+        : [{ shop_id: state.shopId, shop_name: '' }];
+
+      if (shopsToSync.length === 1) {
+        setStatus(pg, false, 'Menarik data terbaru ' + state.syncDays + ' hari dari Shopee API & mengarsipkan per bulan...');
+        hy.syncShopeeData({ fn: state.fn, shop_id: shopsToSync[0].shop_id, month: state.month, days: state.syncDays }).then(function (res) {
+          state.syncing = false;
+          r.syncBtn.disabled = false;
+          r.syncBtn.textContent = 'Sync Shopee';
+          state.lastData = res;
+          if (res.month) state.month = res.month;
+          populateArchiveMonths(res.months, res.month);
+          var shMsg = '';
+          if (res.sheetResult && res.sheetResult.ok) {
+            shMsg = ' • Arsip Google Sheet OK (' + res.sheetResult.inserted + ' baru, ' + res.sheetResult.updated + ' update)';
+          } else if (res.sheetResult && res.sheetResult.error) {
+            shMsg = ' • KV OK (Sheet belum diperbarui: ' + res.sheetResult.error + ')';
+          }
+          var warns = (res.warnings || []).slice();
+          setStatus(pg, warns.length > 0, 'Sync selesai (' + f0(res.syncedCount || 0) + ' record ' + state.syncDays + ' hari)' + shMsg);
+          setBanner(warns.join(' ') || '', false);
+          renderDataView(res);
+        }).catch(function (err) {
+          state.syncing = false;
+          r.syncBtn.disabled = false;
+          r.syncBtn.textContent = 'Sync Shopee';
+          setStatus(pg, true, 'Sync Shopee gagal: ' + (err && err.message ? err.message : String(err)));
+          setBanner(err && err.message ? err.message : String(err), true);
+        });
+        return;
+      }
+
+      // Jalankan sync per toko secara berurutan agar masing-masing toko mendapat kuota subrequest penuh
+      var totalSynced = 0, insSum = 0, updSum = 0, sheetOk = false, sheetErr = '';
+      var allWarns = [];
+      var idx = 0;
+      function nextShop() {
+        if (idx >= shopsToSync.length) {
+          return hy.fetchShopeeData({ fn: state.fn, shop_id: 'all', month: state.month, days: state.syncDays, demo: false }).then(function (combined) {
+            state.syncing = false;
+            r.syncBtn.disabled = false;
+            r.syncBtn.textContent = 'Sync Shopee';
+            state.lastData = combined;
+            if (combined.month) state.month = combined.month;
+            populateArchiveMonths(combined.months, combined.month);
+            var shMsg = '';
+            if (sheetOk) {
+              shMsg = ' • Arsip Google Sheet OK (' + insSum + ' baru, ' + updSum + ' update)';
+            } else if (sheetErr) {
+              shMsg = ' • KV OK (Sheet belum diperbarui: ' + sheetErr + ')';
+            }
+            setStatus(pg, allWarns.length > 0, 'Sync ' + shopsToSync.length + ' toko selesai (' + f0(totalSynced) + ' record ' + state.syncDays + ' hari)' + shMsg);
+            setBanner(allWarns.join(' ') || '', false);
+            renderDataView(combined);
+          });
         }
-        var warns = (res.warnings || []).slice();
-        setStatus(pg, warns.length > 0, 'Sync selesai (' + f0(res.syncedCount || 0) + ' record ' + state.syncDays + ' hari)' + shMsg);
-        setBanner(warns.join(' ') || '', false);
-        renderDataView(res);
-      }).catch(function (err) {
+        var curShop = shopsToSync[idx++];
+        setStatus(pg, false, 'Menyinkronkan toko ' + idx + '/' + shopsToSync.length + ': ' + (curShop.shop_name || curShop.shop_id) + ' (' + state.syncDays + ' hari)...');
+        return hy.syncShopeeData({ fn: state.fn, shop_id: curShop.shop_id, month: state.month, days: state.syncDays }).then(function (res) {
+          totalSynced += Number(res.syncedCount || 0);
+          if (Array.isArray(res.warnings) && res.warnings.length) allWarns = allWarns.concat(res.warnings);
+          if (res.sheetResult && res.sheetResult.ok) {
+            sheetOk = true;
+            insSum += Number(res.sheetResult.inserted || 0);
+            updSum += Number(res.sheetResult.updated || 0);
+          } else if (res.sheetResult && res.sheetResult.error && !sheetErr) {
+            sheetErr = res.sheetResult.error;
+          }
+          return nextShop();
+        });
+      }
+      nextShop().catch(function (err) {
         state.syncing = false;
         r.syncBtn.disabled = false;
         r.syncBtn.textContent = 'Sync Shopee';
