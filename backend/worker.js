@@ -548,6 +548,25 @@ async function handleApi(request, url, env) {
   if (path === '/api/auth/session' && request.method === 'GET') {
     const sess = await requireSession(request, env);
     if (!sess) return jsonRes({ ok: false, error: 'Sesi tidak valid.' }, 401);
+    const builtins = getBuiltinUsers(env);
+    const isBuiltin = builtins.some((b) => String(b.username || '').toLowerCase() === String(sess.username || '').toLowerCase());
+    if (!isBuiltin) {
+      const kvUsers = await kvGetJson(env, KV_KEYS.AUTH_USERS, []);
+      const uLower = String(sess.username || '').toLowerCase();
+      const eLower = String(sess.email || '').toLowerCase();
+      const found = kvUsers.find((u) =>
+        u && (
+          (uLower && String(u.username || '').toLowerCase() === uLower) ||
+          (eLower && u.email && String(u.email).toLowerCase() === eLower)
+        )
+      );
+      if (!found || found.active === false) {
+        return jsonRes({ ok: false, error: 'Akun Anda tidak aktif atau telah dihapus oleh Admin.' }, 401);
+      }
+      sess.role = found.role === 'admin' ? 'admin' : 'member';
+      sess.displayName = found.displayName || sess.displayName;
+      sess.email = found.email || sess.email || '';
+    }
     return jsonRes({ ok: true, user: sess });
   }
 
@@ -610,7 +629,8 @@ async function handleApi(request, url, env) {
           createdAt: u.createdAt || '',
         })),
       ];
-      return jsonRes({ ok: true, users: list, pending, googleClientId });
+      const includeHash = url.searchParams.get('include_hash') === '1';
+      return jsonRes(Object.assign({ ok: true, users: list, pending, googleClientId }, includeHash ? { kvUsers } : {}));
     }
     if (request.method === 'POST') {
       const body = await request.json();
@@ -625,6 +645,54 @@ async function handleApi(request, url, env) {
         await kvPutJson(env, KV_KEYS.AUTH_PENDING, pending.filter((p) => String(p.email || '').toLowerCase() !== email));
         return jsonRes({ ok: true });
       }
+      if (body.action === 'import_users') {
+        const incoming = Array.isArray(body.users) ? body.users : [];
+        const kvUsers = await kvGetJson(env, KV_KEYS.AUTH_USERS, []);
+        const adminU = String(env.ADMIN_USER || DEFAULT_ADMIN_USER).toLowerCase();
+        const revU = String(env.REVIEWER_USER || REVIEWER_USER).toLowerCase();
+        const replaceAll = body.replace === true;
+        const base = replaceAll ? [] : kvUsers.slice();
+        let importedCount = 0;
+
+        for (const item of incoming) {
+          if (!item) continue;
+          const uname = String(item.username || '').trim();
+          const email = String(item.email || '').trim().toLowerCase();
+          if (!uname && !email) continue;
+          if (uname.toLowerCase() === adminU || uname.toLowerCase() === revU) continue;
+          const dName = String(item.displayName || uname || (email ? email.split('@')[0] : '')).trim();
+          const role = String(item.role || '').toLowerCase() === 'admin' ? 'admin' : 'member';
+          const active = item.active !== false;
+          const rawHash = String(item.passwordHash || item.password_hash || '').trim();
+          const rawPw = String(item.password || '');
+          const idx = base.findIndex((u) =>
+            (item.id && u.id === item.id) ||
+            (email && u.email && String(u.email).toLowerCase() === email) ||
+            (uname && u.username && String(u.username).toLowerCase() === uname.toLowerCase())
+          );
+          const prev = idx >= 0 ? base[idx] : null;
+          let pwHash = prev ? (prev.passwordHash || '') : '';
+          if (rawPw) pwHash = await hashUserPassword(rawPw);
+          else if (/^[a-f0-9]{64}$/i.test(rawHash)) pwHash = rawHash.toLowerCase();
+          else if (rawHash) pwHash = await hashUserPassword(rawHash);
+
+          const rec = {
+            id: String(item.id || (prev && prev.id) || ('usr_' + crypto.randomUUID().slice(0, 8))),
+            username: uname || email,
+            email,
+            displayName: dName,
+            role,
+            passwordHash: pwHash,
+            active,
+            createdAt: String(item.createdAt || (prev && prev.createdAt) || new Date().toISOString()),
+            updatedAt: String(item.updatedAt || new Date().toISOString()),
+          };
+          if (idx >= 0) base[idx] = rec; else base.push(rec);
+          importedCount++;
+        }
+        await kvPutJson(env, KV_KEYS.AUTH_USERS, base);
+        return jsonRes({ ok: true, imported: importedCount, kvUsers: base });
+      }
 
       const username = String(body.username || '').trim();
       const email = String(body.email || '').trim().toLowerCase();
@@ -635,16 +703,32 @@ async function handleApi(request, url, env) {
       if (!username && !email) {
         return jsonRes({ ok: false, error: 'Isi minimal Username atau Email Google.' }, 400);
       }
-      if (username && (username === String(env.ADMIN_USER || DEFAULT_ADMIN_USER) || username === String(env.REVIEWER_USER || REVIEWER_USER))) {
+      if (username && (username.toLowerCase() === String(env.ADMIN_USER || DEFAULT_ADMIN_USER).toLowerCase() || username.toLowerCase() === String(env.REVIEWER_USER || REVIEWER_USER).toLowerCase())) {
         return jsonRes({ ok: false, error: 'Username bawaan sistem tidak dapat ditimpa.' }, 400);
       }
 
       const kvUsers = await kvGetJson(env, KV_KEYS.AUTH_USERS, []);
-      const idx = kvUsers.findIndex((u) =>
-        (body.id && u.id === body.id) ||
-        (email && u.email && String(u.email).toLowerCase() === email) ||
-        (username && u.username && String(u.username).toLowerCase() === username.toLowerCase())
-      );
+      let idx = -1;
+      if (body.id) {
+        idx = kvUsers.findIndex((u) => u && u.id === body.id);
+        if (idx >= 0) {
+          const dup = kvUsers.find((u, i) =>
+            i !== idx && u && (
+              (email && u.email && String(u.email).toLowerCase() === email) ||
+              (username && u.username && String(u.username).toLowerCase() === username.toLowerCase())
+            )
+          );
+          if (dup) {
+            return jsonRes({ ok: false, error: 'Username atau Email sudah dipakai akun lain.' }, 400);
+          }
+        }
+      }
+      if (idx < 0) {
+        idx = kvUsers.findIndex((u) =>
+          (email && u.email && String(u.email).toLowerCase() === email) ||
+          (username && u.username && String(u.username).toLowerCase() === username.toLowerCase())
+        );
+      }
       const prev = idx >= 0 ? kvUsers[idx] : null;
       const passwordHash = rawPw ? await hashUserPassword(rawPw) : (prev ? prev.passwordHash : '');
       const rec = {
@@ -668,7 +752,7 @@ async function handleApi(request, url, env) {
           await kvPutJson(env, KV_KEYS.AUTH_PENDING, nextPending);
         }
       }
-      return jsonRes({ ok: true, user: { id: rec.id, username: rec.username, email: rec.email, displayName: rec.displayName, role: rec.role, active: rec.active } });
+      return jsonRes({ ok: true, user: { id: rec.id, username: rec.username, email: rec.email, displayName: rec.displayName, role: rec.role, active: rec.active }, kvUsers });
     }
     if (request.method === 'DELETE') {
       const uid = url.searchParams.get('id') || '';
@@ -682,12 +766,9 @@ async function handleApi(request, url, env) {
         return jsonRes({ ok: false, error: 'Akun bawaan tidak bisa dihapus.' }, 400);
       }
       const kvUsers = await kvGetJson(env, KV_KEYS.AUTH_USERS, []);
-      await kvPutJson(
-        env,
-        KV_KEYS.AUTH_USERS,
-        kvUsers.filter((u) => (uid ? u.id !== uid : true) && (uname ? String(u.username || '').toLowerCase() !== uname : true))
-      );
-      return jsonRes({ ok: true, removed: uid || uname });
+      const nextUsers = kvUsers.filter((u) => (uid ? u.id !== uid : true) && (uname ? String(u.username || '').toLowerCase() !== uname : true));
+      await kvPutJson(env, KV_KEYS.AUTH_USERS, nextUsers);
+      return jsonRes({ ok: true, removed: uid || uname, kvUsers: nextUsers });
     }
   }
 

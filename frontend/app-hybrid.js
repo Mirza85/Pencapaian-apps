@@ -20,7 +20,9 @@
     TINJAUAN: 'zymuno_tinjauan_produk_v1',
     TINJAUAN_LOGS: 'zymuno_tinjauan_logs_v1',
     EVAL_LOCAL: 'zymuno_hybrid_evaluasi_v1',
+    SKU_CACHE: 'zymuno_shopee_sku_cache_v1',
   };
+  const SKU_CACHE_TTL_MS = 60 * 60 * 1000;
 
   function readStr(k, def) {
     try {
@@ -377,7 +379,10 @@
   function setSession(session) {
     try {
       if (session) localStorage.setItem(AUTH_KEY, JSON.stringify(session));
-      else localStorage.removeItem(AUTH_KEY);
+      else {
+        localStorage.removeItem(AUTH_KEY);
+        localStorage.removeItem(STORAGE_KEYS.SKU_CACHE);
+      }
     } catch {}
   }
 
@@ -468,19 +473,73 @@
     return apiJson('/api/auth/presence', { method: 'GET' });
   }
 
-  function getAuthUsers() {
-    return apiJson('/api/auth/users', { method: 'GET' });
+  async function syncAuthUsersToSheet(users) {
+    if (!isAdminRole() || !getConfig().appsScriptUrl) {
+      return { ok: false, skipped: true };
+    }
+    return apiPost('syncAuthUsers', { users: Array.isArray(users) ? users : [] });
   }
 
-  function saveAuthUser(payload) {
-    return apiJson('/api/auth/users', {
+  async function restoreAuthUsersFromSheet(replace) {
+    if (!isAdminRole() || !getConfig().appsScriptUrl) {
+      throw new Error('URL Apps Script belum dikonfigurasi.');
+    }
+    const shRes = await apiPost('getAuthUsers', {});
+    const sheetUsers = (shRes && Array.isArray(shRes.users)) ? shRes.users : [];
+    const impRes = await apiJson('/api/auth/users', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'import_users', users: sheetUsers, replace: Boolean(replace) }),
+    });
+    return Object.assign({}, impRes, { sheetCount: sheetUsers.length });
+  }
+
+  async function getAuthUsers() {
+    let res = await apiJson('/api/auth/users?include_hash=1', { method: 'GET' });
+    const kvUsers = Array.isArray(res.kvUsers) ? res.kvUsers : [];
+    if (!kvUsers.length && isAdminRole() && getConfig().appsScriptUrl) {
+      try {
+        const shRes = await apiPost('getAuthUsers', {});
+        const sheetUsers = (shRes && Array.isArray(shRes.users)) ? shRes.users : [];
+        if (sheetUsers.length) {
+          await apiJson('/api/auth/users', {
+            method: 'POST',
+            body: JSON.stringify({ action: 'import_users', users: sheetUsers }),
+          });
+          res = await apiJson('/api/auth/users?include_hash=1', { method: 'GET' });
+          res.restoredFromSheet = true;
+        }
+      } catch {}
+    }
+    return res;
+  }
+
+  async function saveAuthUser(payload) {
+    const res = await apiJson('/api/auth/users', {
       method: 'POST',
       body: JSON.stringify(payload || {}),
     });
+    let sheetSync = null;
+    if (Array.isArray(res.kvUsers) && isAdminRole() && getConfig().appsScriptUrl) {
+      try {
+        sheetSync = await syncAuthUsersToSheet(res.kvUsers);
+      } catch (e) {
+        sheetSync = { ok: false, error: e && e.message ? e.message : String(e) };
+      }
+    }
+    return Object.assign({}, res, { sheetSync });
   }
 
-  function deleteAuthUser(id) {
-    return apiJson('/api/auth/users?id=' + encodeURIComponent(id), { method: 'DELETE' });
+  async function deleteAuthUser(id) {
+    const res = await apiJson('/api/auth/users?id=' + encodeURIComponent(id), { method: 'DELETE' });
+    let sheetSync = null;
+    if (Array.isArray(res.kvUsers) && isAdminRole() && getConfig().appsScriptUrl) {
+      try {
+        sheetSync = await syncAuthUsersToSheet(res.kvUsers);
+      } catch (e) {
+        sheetSync = { ok: false, error: e && e.message ? e.message : String(e) };
+      }
+    }
+    return Object.assign({}, res, { sheetSync });
   }
 
   function saveGoogleAuthConfig(clientId) {
@@ -499,6 +558,7 @@
         keepalive: true,
       }).catch(() => {});
     }
+    clearSkuCache();
     setSession(null);
   }
 
@@ -744,12 +804,68 @@
     return _origUploadTinjauanFile(file, storeName, kanal);
   }
 
+  function skuCacheScopeKey(opts) {
+    const sess = getSession();
+    const role = (sess && sess.user && sess.user.role) || 'anon';
+    const demo = opts && opts.demo ? 'demo' : 'auto';
+    const shopId = (opts && opts.shop_id) || 'all';
+    return role + '|' + demo + '|' + shopId;
+  }
+  function clearSkuCache() {
+    try {
+      localStorage.removeItem(STORAGE_KEYS.SKU_CACHE);
+    } catch {}
+  }
+  function getCachedSkuData(opts) {
+    const store = readJson(STORAGE_KEYS.SKU_CACHE, null);
+    if (!store || typeof store !== 'object') return null;
+    const now = Date.now();
+    const key = skuCacheScopeKey(opts);
+    const entry = store[key];
+    if (entry && entry.data && now - Number(entry.cachedAt || 0) < SKU_CACHE_TTL_MS) {
+      return entry;
+    }
+    const shopId = (opts && opts.shop_id) || 'all';
+    if (shopId !== 'all') {
+      const allEntry = store[skuCacheScopeKey(Object.assign({}, opts, { shop_id: 'all' }))];
+      if (allEntry && allEntry.data && now - Number(allEntry.cachedAt || 0) < SKU_CACHE_TTL_MS) {
+        const allItems = Array.isArray(allEntry.data.items) ? allEntry.data.items : [];
+        return {
+          cachedAt: allEntry.cachedAt,
+          shops: allEntry.shops || [],
+          data: Object.assign({}, allEntry.data, {
+            items: allItems.filter((it) => String(it.shop_id) === String(shopId)),
+          }),
+        };
+      }
+    }
+    return null;
+  }
+  function setCachedSkuData(opts, data, shops) {
+    if (!data) return;
+    const store = readJson(STORAGE_KEYS.SKU_CACHE, {}) || {};
+    const now = Date.now();
+    Object.keys(store).forEach((k) => {
+      if (!store[k] || now - Number(store[k].cachedAt || 0) >= SKU_CACHE_TTL_MS) {
+        delete store[k];
+      }
+    });
+    const keys = Object.keys(store);
+    if (keys.length >= 8) delete store[keys[0]];
+    store[skuCacheScopeKey(opts)] = {
+      cachedAt: now,
+      shops: Array.isArray(shops) ? shops : [],
+      data: data,
+    };
+    writeStr(STORAGE_KEYS.SKU_CACHE, JSON.stringify(store));
+  }
+
   function getShopeeConfig() { return apiJson('/api/shopee/config', { method: 'GET' }); }
-  function saveShopeeConfig(payload) { return apiJson('/api/shopee/config', { method: 'POST', body: JSON.stringify(payload) }); }
+  function saveShopeeConfig(payload) { clearSkuCache(); return apiJson('/api/shopee/config', { method: 'POST', body: JSON.stringify(payload) }); }
   function getShopeeAuthUrl() { return apiJson('/api/shopee/auth-url', { method: 'GET' }); }
   function getShopeeShops() { return apiJson('/api/shopee/shops', { method: 'GET' }); }
-  function disconnectShopeeShop(shopId) { return apiJson('/api/shopee/shops?shop_id=' + encodeURIComponent(shopId), { method: 'DELETE' }); }
-  function refreshShopeeShop(shopId) { return apiJson('/api/shopee/shops', { method: 'POST', body: JSON.stringify({ shop_id: shopId }) }); }
+  function disconnectShopeeShop(shopId) { clearSkuCache(); return apiJson('/api/shopee/shops?shop_id=' + encodeURIComponent(shopId), { method: 'DELETE' }); }
+  function refreshShopeeShop(shopId) { clearSkuCache(); return apiJson('/api/shopee/shops', { method: 'POST', body: JSON.stringify({ shop_id: shopId }) }); }
   function fetchShopeeData(opts) {
     const fn = (opts && opts.fn) || 'returns';
     const shopId = (opts && opts.shop_id) || 'all';
@@ -840,6 +956,7 @@
         sheetResult = { ok: false, error: e && e.message ? e.message : String(e) };
       }
     }
+    if (fn === 'sku') clearSkuCache();
     return Object.assign({}, res, { sheetResult });
   }
   async function uploadShopeeMediaFile(file, store, kind) {
@@ -905,6 +1022,8 @@
     getAuthUsers: getAuthUsers,
     saveAuthUser: saveAuthUser,
     deleteAuthUser: deleteAuthUser,
+    syncAuthUsersToSheet: syncAuthUsersToSheet,
+    restoreAuthUsersFromSheet: restoreAuthUsersFromSheet,
     saveGoogleAuthConfig: saveGoogleAuthConfig,
     verifySession: verifySession,
     logout: logout,
@@ -917,6 +1036,9 @@
     saveShopeeUserId: saveShopeeUserId,
     fetchShopeeData: fetchShopeeData,
     syncShopeeData: syncShopeeData,
+    getCachedSkuData: getCachedSkuData,
+    setCachedSkuData: setCachedSkuData,
+    clearSkuCache: clearSkuCache,
     uploadShopeeMediaFile: uploadShopeeMediaFile,
     getShopeeArchiveFromSheet: getShopeeArchiveFromSheet,
     saveShopeeArchiveToSheet: saveShopeeArchiveToSheet,

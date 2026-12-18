@@ -35,6 +35,7 @@ const CONFIG = {
   SHEET_SHOPEE_LIVE: 'Shopee API Live',
   SHEET_SHOPEE_VIDEO: 'Shopee API Video',
   SHEET_SHOPEE_SKU: 'Shopee API SKU',
+  SHEET_USERS: 'Manajemen Akun',
   // Opsional: isi ID folder Google Drive tujuan arsip file upload. Jika kosong, folder dibuat otomatis.
   DRIVE_FOLDER_ID: '',
   DRIVE_FOLDER_NAME: 'Zymuno - Upload Tinjauan Produk',
@@ -136,6 +137,12 @@ function dispatchApiAction_(action, payload) {
   }
   if (act === 'saveShopeeArchive') {
     return saveShopeeArchive_(p);
+  }
+  if (act === 'getAuthUsers') {
+    return getAuthUsers_();
+  }
+  if (act === 'syncAuthUsers') {
+    return syncAuthUsers_(p);
   }
   throw new Error('Action tidak dikenal: ' + act);
 }
@@ -2003,6 +2010,110 @@ function saveShopeeArchive_(body) {
       driveFileUrl: driveInfo.driveFileUrl,
       driveFolderUrl: driveInfo.driveFolderUrl
     };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Manajemen Akun Pengguna (Sinkronisasi Worker KV <-> Spreadsheet)    */
+/* ------------------------------------------------------------------ */
+
+const AUTH_USER_HEADERS = [
+  'id', 'username', 'email', 'displayName', 'role', 'active',
+  'password_hash', 'createdAt', 'updatedAt'
+];
+
+function authUsersSheet_() {
+  const ss = openSpreadsheet_();
+  const name = CONFIG.SHEET_USERS || 'Manajemen Akun';
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name);
+  }
+  const width = AUTH_USER_HEADERS.length;
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, width).setValues([AUTH_USER_HEADERS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  } else if (sh.getLastColumn() < width) {
+    sh.getRange(1, 1, 1, width).setValues([AUTH_USER_HEADERS]).setFontWeight('bold');
+  }
+  return sh;
+}
+
+function getAuthUsers_() {
+  const ss = openSpreadsheet_();
+  const name = CONFIG.SHEET_USERS || 'Manajemen Akun';
+  const sh = ss.getSheetByName(name);
+  if (!sh || sh.getLastRow() <= 1) {
+    return { ok: true, users: [] };
+  }
+  const width = Math.max(sh.getLastColumn(), AUTH_USER_HEADERS.length);
+  const headers = sh.getRange(1, 1, 1, width).getDisplayValues()[0].map(function (h) {
+    return String(h || '').trim();
+  });
+  const vals = sh.getRange(2, 1, sh.getLastRow() - 1, width).getDisplayValues();
+  const users = [];
+  for (let i = 0; i < vals.length; i++) {
+    const row = vals[i];
+    const obj = {};
+    headers.forEach(function (h, idx) {
+      if (!h) return;
+      const raw = row[idx];
+      obj[h] = typeof raw === 'string' ? raw.replace(/^'(?=[=+@\-])/, '').trim() : raw;
+    });
+    const uname = String(obj.username || '').trim();
+    const email = String(obj.email || '').trim().toLowerCase();
+    if (!uname && !email) continue;
+    const actRaw = String(obj.active == null ? 'true' : obj.active).trim().toLowerCase();
+    const isActive = actRaw !== 'false' && actRaw !== '0' && actRaw !== 'nonaktif' && actRaw !== 'no';
+    users.push({
+      id: String(obj.id || '').trim(),
+      username: uname || email,
+      email: email,
+      displayName: String(obj.displayName || uname || email).trim(),
+      role: String(obj.role || '').trim().toLowerCase() === 'admin' ? 'admin' : 'member',
+      active: isActive,
+      passwordHash: String(obj.password_hash || obj.passwordHash || '').trim(),
+      createdAt: String(obj.createdAt || '').trim(),
+      updatedAt: String(obj.updatedAt || '').trim()
+    });
+  }
+  return { ok: true, users: users };
+}
+
+function syncAuthUsers_(body) {
+  const incoming = body && Array.isArray(body.users) ? body.users : [];
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    const sh = authUsersSheet_();
+    const width = AUTH_USER_HEADERS.length;
+    const lastRow = sh.getLastRow();
+    if (lastRow > 1) {
+      sh.getRange(2, 1, lastRow - 1, width).clearContent();
+    }
+    const nowIso = new Date().toISOString();
+    const rows = incoming
+      .filter(function (u) { return u && (u.username || u.email); })
+      .map(function (u) {
+        return [
+          safeArchiveCell_(u.id || ''),
+          safeArchiveCell_(u.username || u.email || ''),
+          safeArchiveCell_(String(u.email || '').toLowerCase()),
+          safeArchiveCell_(u.displayName || u.username || ''),
+          u.role === 'admin' ? 'admin' : 'member',
+          u.active === false ? 'FALSE' : 'TRUE',
+          safeArchiveCell_(u.passwordHash || u.password_hash || ''),
+          safeArchiveCell_(u.createdAt || nowIso),
+          safeArchiveCell_(u.updatedAt || nowIso)
+        ];
+      });
+    if (rows.length) {
+      sh.getRange(2, 1, rows.length, width).setValues(rows);
+    }
+    SpreadsheetApp.flush();
+    return { ok: true, synced: rows.length, sheetName: sh.getName() };
   } finally {
     lock.releaseLock();
   }
