@@ -553,3 +553,30 @@ td .sw.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2)
 @media (max-width: 600px) {
   .nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* AI Analyst • Overview */
+.za {
+  min-width: 0; padding: clamp(14px, 2vw, 24px);
+  background: var(--panel); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: inset 4px 0 var(--c-cac);
+  font-size: 14px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.za-head, .za-row { display:flex; align-items:center; flex-wrap:wrap; gap: 4px 14px; justify-content:space-between }
+.za h2, .za h3, .za p { margin: 0 }
+.za h2 { font-size: 16px }
+.za h3 { font-size: clamp(17px, 2vw, 22px); margin-top: 12px; line-height: 1.35 }
+.za-label { font-size: 12px; font-weight: 650; color: var(--ink-2) }
+.za-head span { border: 1px solid var(--line); border-radius: 20px; padding: 3px 10px }
+.za-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,215px),1fr)); gap: 10px; margin: 16px 0 }
+.za-card { background: var(--sunk); border-radius: 10px; padding: 14px }
+.za-card strong { display:block; margin: 5px 0; font-size:16px }
+.za .za-note { color:var(--ink-2); font-size:13px; margin-top:5px }
+.za details { border-top:1px solid var(--line); margin-top:14px; padding-top:12px; font-size:13px }
+.za summary { font-weight:650; cursor:pointer; color:var(--ink) }
+.za-row { padding: 8px 0; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums }
+.za-row b { flex:1 1 110px }
+.za-row strong { min-width:115px; text-align:right }
+@media(max-width:560px) {
+  .za-row span { order:3; flex-basis:100%; color:var(--ink-2) }
+}

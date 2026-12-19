@@ -87,10 +87,12 @@
     pg.el = h('section', { class: 'page', 'data-page': 'overview', hidden: true });
     pageShell(pg, 'Overview', { month: true });
     var r = pg.r;
+    r.analyst = h('section', { class: 'za', 'aria-label': 'AI Analyst', hidden: true });
     r.minis = h('dl', { class: 'minis' });
     r.content.appendChild(h('div', { class: 'stack' },
       h('section', { class: 'eq', 'aria-label': 'Total biaya, omzet, dan CAC' }, tileEl(pg, 'Biaya'), tileEl(pg, 'Omzet', '÷'), tileEl(pg, 'Cac', '=')),
       r.minis,
+      r.analyst,
       panelEl(pg, 'Omzet', 'Omzet harian per kanal'),
       h('div', { class: 'grid2' }, panelEl(pg, 'Biaya', 'Biaya harian per kanal'), panelEl(pg, 'Cac', 'CAC harian gabungan')),
       tablePanel(pg, 'Ch', 'Ringkasan per kanal'),
@@ -134,6 +136,18 @@
       var cmp = compareTotals(md);
       var rows = combinedRows(md, tot, cmp);
       var lo = state.basis === 'bersih' ? 'Omzet bersih' : 'Omzet kotor';
+
+      if (Z.analyst) {
+        var prev = cmp && cmp.pmd;
+        var days = prev ? Math.min(md.L, prev.L) : 0;
+        Z.analyst.render(r.analyst, {
+          md: md, basis: lo, days: days, current: tot,
+          prior: prev && prev.label,
+          a: days ? totalsOf(md, days) : null,
+          b: days ? totalsOf(prev, days) : null,
+          history: prev && prev.complete ? { days: prev.L, rows: totalsOf(prev, prev.L).rowsBy } : null
+        });
+      }
 
       /* tile */
       var chParts = function (get, fmt, total) {
