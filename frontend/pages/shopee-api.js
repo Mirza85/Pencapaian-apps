@@ -278,7 +278,19 @@
           shops: orderShops,
           days: state.syncDays,
           forceAll: !!state.forceOrders,
-          onProgress: function (p) { if (p && p.text) setStatus(pg, false, p.text); }
+          onProgress: function (p) {
+            if (!p) return;
+            if (p.text) setStatus(pg, false, p.text);
+            if (p.phase === 'checkpoint' && Array.isArray(p.liveItems) && state.fn === 'orders') {
+              var scopedItems = state.shopId === 'all'
+                ? p.liveItems
+                : p.liveItems.filter(function (x) { return String(x.shop_id) === String(state.shopId); });
+              var curYm = (state.month && state.month !== 'all') ? state.month : (scopedItems[0] && scopedItems[0].month) || 'all';
+              var viewItems = curYm === 'all' ? scopedItems : scopedItems.filter(function (x) { return x.month === curYm; });
+              setBanner('', false);
+              renderDataView({ items: viewItems, campaigns: [], month: curYm });
+            }
+          }
         }).then(function (syncInfo) {
           return hy.fetchShopeeData({ fn: 'orders', shop_id: state.shopId, month: state.month, days: state.syncDays, demo: false }).then(function (combined) {
             state.syncing = false;

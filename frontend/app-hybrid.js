@@ -975,9 +975,11 @@
     // Ambil daftar arsip lintas bulan agar tanggal lama (>2 hari lalu) yang sudah ada bisa di-skip otomatis
     onProgress({ phase: 'check', text: 'Memeriksa arsip pesanan harian di Cloudflare KV...' });
     const existingRes = await apiJson('/api/shopee/data?fn=orders&shop_id=all&month=all&demo=0', { method: 'GET' }).catch(() => ({ items: [] }));
+    const existingList = (existingRes && existingRes.items) || [];
     const archivedSet = new Set(
-      ((existingRes && existingRes.items) || []).map((it) => `${it.shop_id}|${it.date}`)
+      existingList.map((it) => `${it.shop_id}|${it.date}`)
     );
+    const liveMap = new Map(existingList.map((it) => [it.id || `${it.shop_id}|${it.date}`, it]));
 
     const allDates = [];
     for (let d = 0; d < days; d++) allDates.push(wibDateOffsetStr(d));
@@ -1007,6 +1009,7 @@
       if (!targetDates.length) continue;
 
       const shopRecords = [];
+      let pendingKvBatch = [];
       for (let dIdx = 0; dIdx < targetDates.length; dIdx++) {
         const dt = targetDates[dIdx];
         let cursor = '';
@@ -1086,24 +1089,34 @@
           .slice(0, 40);
         acc.synced_at = new Date().toISOString();
         shopRecords.push(acc);
+        pendingKvBatch.push(acc);
+        liveMap.set(acc.id, acc);
         syncedDays++;
         totalOrdersProcessed += acc.total_orders;
+
+        if (pendingKvBatch.length >= 3 || dIdx === targetDates.length - 1) {
+          await importShopeeRecords('orders', pendingKvBatch, []);
+          pendingKvBatch = [];
+          const liveItems = Array.from(liveMap.values()).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+          onProgress({
+            phase: 'checkpoint',
+            liveItems,
+            text: `Toko ${sIdx + 1}/${shops.length}: ${sName} • ${dIdx + 1}/${targetDates.length} hari tersimpan ke KV (${totalOrdersProcessed} pesanan valid)...`,
+          });
+        }
       }
 
-      if (shopRecords.length) {
-        onProgress({ phase: 'save', text: `Mengarsipkan ${shopRecords.length} hari ${sName} ke Cloudflare KV${hasSheet ? ' & Google Sheet' : ''}...` });
-        await importShopeeRecords('orders', shopRecords, []);
-        if (hasSheet) {
-          try {
-            const shRes = await saveShopeeArchiveToSheet('orders', shopRecords, []);
-            if (shRes && shRes.ok) {
-              sheetOk = true;
-              insSum += Number(shRes.inserted || 0);
-              updSum += Number(shRes.updated || 0);
-            }
-          } catch (e) {
-            if (!sheetErr) sheetErr = e && e.message ? e.message : String(e);
+      if (shopRecords.length && hasSheet) {
+        onProgress({ phase: 'save', text: `Menyimpan ${shopRecords.length} hari ${sName} ke Google Sheet...` });
+        try {
+          const shRes = await saveShopeeArchiveToSheet('orders', shopRecords, []);
+          if (shRes && shRes.ok) {
+            sheetOk = true;
+            insSum += Number(shRes.inserted || 0);
+            updSum += Number(shRes.updated || 0);
           }
+        } catch (e) {
+          if (!sheetErr) sheetErr = e && e.message ? e.message : String(e);
         }
       }
     }
