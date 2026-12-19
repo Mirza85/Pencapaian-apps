@@ -1,8 +1,10 @@
-const CACHE_NAME = 'zymuno-apps-v13';
+const CACHE_NAME = 'zymuno-apps-v14';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './styles.css',
+  './workspace.css',
+  './workspace.js',
   './app-hybrid.js',
   './xlsx-parsers.js',
   './xlsx-fallback.js',

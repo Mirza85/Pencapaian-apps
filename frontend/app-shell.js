@@ -22,16 +22,15 @@
 
   function buildNav() {
     var nav = clear($('#nav')), host = $('#pages');
-    NAV.forEach(function (p) {
-      nav.appendChild(h('button', { type: 'button', 'data-p': p.id, onclick: function () { go(p.id); } }, icon(p.icon), h('span', { text: p.name })));
-      host.appendChild(pages[p.id].el);
-    });
+    Z.workspace.build(nav, NAV, go);
+    NAV.forEach(function (p) { host.appendChild(pages[p.id].el); });
   }
   function renderCurrent() {
     if ((Z.DATA || currentPage === 'shopee-api' || currentPage === 'database-sku') && pages[currentPage]) pages[currentPage].render();
   }
   function go(id) {
     currentPage = id;
+    Z.workspace.active(id);
     if (id === 'shopee-api' || id === 'database-sku') { var f = $('#fatal'); if (f) f.hidden = true; }
     Object.keys(pages).forEach(function (k) { pages[k].el.hidden = k !== id; });
     document.querySelectorAll('#nav button').forEach(function (b) {
@@ -91,7 +90,6 @@
   (function setupHybridControls() {
     var hy = window.ZymunoHybrid;
     if (!hy) return;
-    var themeBtn = $('#hy-theme-btn'), themeLbl = $('#hy-theme-lbl');
     var cfgBtn = $('#hy-cfg-btn'), modal = $('#hy-modal'), closeBtn = $('#hy-m-close');
     var inUrl = $('#hy-in-url'), inKey = $('#hy-in-key'), inSheet = $('#hy-in-sheet');
     var testBtn = $('#hy-m-test'), fbBtn = $('#hy-m-fallback'), saveCfgBtn = $('#hy-m-save'), msgEl = $('#hy-m-msg');
@@ -105,13 +103,7 @@
       deferredPrompt.userChoice.then(function (r) { if (r && r.outcome === 'accepted') installBtn.hidden = true; deferredPrompt = null; });
     });
 
-    var THEMES = ['auto', 'light', 'dark'], TLABEL = { auto: 'Auto', light: 'Terang', dark: 'Gelap' };
-    function paintTheme() { var t = hy.getConfig().theme; themeLbl.textContent = TLABEL[t] || 'Auto'; }
-    paintTheme();
-    themeBtn.addEventListener('click', function () {
-      var cur = hy.getConfig().theme, nxt = THEMES[(THEMES.indexOf(cur) + 1) % THEMES.length];
-      hy.setConfig({ theme: nxt }); paintTheme();
-    });
+    Z.workspace.themes(hy);
     cfgBtn.addEventListener('click', function () {
       var c = hy.getConfig();
       inUrl.value = c.appsScriptUrl || '';
@@ -494,6 +486,7 @@
     function applySessionUI(sess) {
       var u = sess && sess.user;
       if (!u) {
+        Z.workspace.close();
         if (back) back.hidden = false;
         if (userBox) userBox.hidden = true;
         if (logoutBtn) logoutBtn.hidden = true;
@@ -506,6 +499,7 @@
       if (userBox) userBox.hidden = false;
       if (logoutBtn) logoutBtn.hidden = false;
       if (userNm) userNm.textContent = u.displayName || u.username;
+      $('#z-avatar').textContent = userNm.textContent.trim().split(/\s+/).slice(0,2).map(function (s) { return s[0]; }).join('').toUpperCase();
       if (userRl) userRl.textContent = roleLabel(u.role);
       if (cfgBtn) cfgBtn.hidden = u.role !== 'admin';
       if (onlineWrap) onlineWrap.hidden = u.role !== 'admin';

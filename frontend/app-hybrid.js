@@ -56,14 +56,17 @@
 
   function applyTheme(theme) {
     const root = document.documentElement;
-    if (theme === 'dark') root.setAttribute('data-theme', 'dark');
-    else if (theme === 'light') root.setAttribute('data-theme', 'light');
+    const variant = ['essential','men','femme'].includes(theme);
+    if (variant) root.dataset.variant = theme;
+    else delete root.dataset.variant;
+    if (theme === 'dark' || theme === 'men') root.setAttribute('data-theme', 'dark');
+    else if (theme === 'light' || variant) root.setAttribute('data-theme', 'light');
     else root.removeAttribute('data-theme');
   }
 
   function getConfig() {
     const themeRaw = readStr(STORAGE_KEYS.THEME, 'auto');
-    const theme = themeRaw === 'dark' || themeRaw === 'light' ? themeRaw : 'auto';
+    const theme = ['dark','light','essential','men','femme'].includes(themeRaw) ? themeRaw : 'auto';
     const savedGas = readStr(STORAGE_KEYS.GAS_URL, '').trim();
     return {
       appsScriptUrl: savedGas || DEFAULT_GAS_URL,
