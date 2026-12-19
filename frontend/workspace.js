@@ -17,11 +17,13 @@
   let compact = false;
   try { compact = localStorage.getItem(key) === '1'; } catch (_) {}
 
+  const sections = [];
   function layout() {
     if (!mobile.matches && drawer.open) drawer.close();
     (mobile.matches ? drawer : $('.app')).prepend(rail);
     const small = !mobile.matches && compact;
     $('.app').classList.toggle('z-small', small);
+    sections.forEach(section => section.sync());
     fold.title = mobile.matches ? 'Tutup menu' : small ? 'Perluas menu' : 'Ciutkan menu';
     fold.setAttribute('aria-label', fold.title);
   }
@@ -49,17 +51,44 @@
     };
   });
 
+  function makeSection(label, id) {
+    const key = 'zymuno_nav_closed_' + id;
+    let closed = false;
+    try { closed = localStorage.getItem(key) === '1'; } catch (_) {}
+    const list = h('div', {class:'z-items'});
+    const panel = h('div', {id:'z-group-' + id, class:'z-panel'}, list);
+    const toggle = h('button', {type:'button', class:'z-toggle', 'aria-controls':panel.id,
+      onclick:() => setClosed(!closed)}, label, icon('<path d="m6 9 6 6 6-6"/>'));
+    const el = h('div', {class:'z-group', role:'group', 'aria-label':label}, toggle, panel);
+    function sync() {
+      const hidden = closed && !(compact && !mobile.matches);
+      toggle.setAttribute('aria-expanded', String(!hidden));
+      panel.inert = hidden;
+    }
+    function setClosed(next) {
+      if (closed === next) return;
+      closed = next;
+      try { localStorage.setItem(key, closed ? '1' : '0'); } catch (_) {}
+      sync();
+    }
+    sync();
+    return {el, list, sync, reveal:() => setClosed(false)};
+  }
+
   function build(nav, pages, go) {
+    sections.length = 0;
+    menu.clear();
     groups.forEach(([label, ids]) => {
-      const section = h('div', {class:'z-group', role:'group', 'aria-label':label}, h('p', {text:label}));
+      const section = makeSection(label, ids[0]);
+      sections.push(section);
       ids.forEach(id => {
         const p = pages.find(page => page.id === id);
         const button = h('button', {type:'button', 'data-p':id, title:p.name, 'aria-label':p.name,
           onclick:() => go(id)}, icon(p.icon), h('span', {text:p.name}));
-        section.append(button);
-        menu.set(id, {button, label, p});
+        section.list.append(button);
+        menu.set(id, {button, label, p, section});
       });
-      nav.append(section);
+      nav.append(section.el);
     });
   }
   function active(id) {
@@ -69,6 +98,7 @@
     $('#z-section').textContent = item.label;
     $('#z-page').textContent = item.p.name;
     document.title = item.p.name + ' · Pencapaian Zymuno';
+    if (item.button.closest('[inert]')) item.section.reveal();
     item.button.scrollIntoView({block:'nearest'});
   }
   function filter() {

@@ -33,8 +33,20 @@
 kbd {font:inherit;font-size:10px;border:1px solid #ffffff36;padding:1px 5px;border-radius:4px}
 .rail .nav {flex:1 1 auto;display:flex;flex-direction:column;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#ffffff38 transparent;padding:0 0 10px;gap:0}
 .z-group {flex:none}
-.z-group p {padding:13px 10px 4px; font-size:10px; font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--rail-ink);opacity:.83}
-.rail .nav button {display:flex;align-items:center;justify-content:start;flex-direction:row;gap:11px;padding:0 11px;height:36px;font-size:13px;font-weight:500;border-radius:7px}
+.rail .nav .z-toggle {display:flex;flex-direction:row;justify-content:space-between;align-items:center;gap:4px;padding:13px 10px 4px; font-size:10px; font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--rail-ink);opacity:.83}
+.rail .nav .z-toggle:hover {opacity:1;color:white}
+.rail .nav .z-toggle svg {width:14px;height:14px;transition:transform .24s ease}
+.z-toggle[aria-expanded=false] svg {transform:rotate(-90deg)}
+.z-group:has([aria-current]) .z-toggle[aria-expanded=false] {color:var(--z-accent);opacity:1}
+.z-panel {display:grid;grid-template-rows:1fr;transition:grid-template-rows .26s cubic-bezier(.25,.8,.25,1),opacity .2s ease}
+.z-items {min-height:0;overflow:hidden}
+.z-panel[inert] {grid-template-rows:0fr;opacity:0}
+.z-small .rail .nav .z-toggle {display:none}
+.z-small .z-panel {transition:none}
+@media(prefers-reduced-motion:reduce) {
+  .z-panel,.rail .nav .z-toggle svg {transition:none}
+}
+.rail .nav button[data-p] {display:flex;align-items:center;justify-content:start;flex-direction:row;gap:11px;padding:0 11px;height:36px;font-size:13px;font-weight:500;border-radius:7px}
 .rail .nav button[aria-current] {color:var(--z-accent);background:color-mix(in srgb,var(--z-accent) 13%, transparent);font-weight:700}
 .rail .nav button[aria-current]::before {display:block;left:0;top:9px;height:18px;width:3px;background:var(--z-accent);transform:none;border-radius:3px}
 .rail .nav svg {width:17px;height:17px}
@@ -49,7 +61,7 @@ kbd {font:inherit;font-size:10px;border:1px solid #ffffff36;padding:1px 5px;bord
 .rail-user b,.rail-user small {display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 #z-avatar {display:grid;place-items:center;flex:none;width:31px;height:31px;border-radius:50%;background:var(--z-accent);color:var(--rail);font:700 12px var(--font)}
 .app.z-small {grid-template-columns:66px minmax(0,1fr)}
-.z-small :is(.brand div,.z-mark,.rail-btn span,.rail-btn b,kbd,.nav span,.rail-user span,.z-group p) {display:none}
+.z-small :is(.brand div,.z-mark,.rail-btn span,.rail-btn b,kbd,.nav span,.rail-user span) {display:none}
 .z-small .z-group + .z-group {margin-top:6px;padding-top:6px;border-top:1px solid #ffffff20}
 .z-small :is(.rail .nav button,.rail .rail-btn,.rail-user,.brand) {justify-content:center;padding-inline:0}
 .z-small #z-fold {margin:0}
@@ -88,16 +100,16 @@ body:has(dialog[open]) {overflow:hidden}
   .z-top {margin-bottom:18px;gap:7px}
   .z-top > span {display:none}
   .rail {height:100dvh}
-  .rail .nav button {height:clamp(36px,4.5dvh,42px);font-size:14px}
+  .rail .nav button[data-p] {height:clamp(36px,4.5dvh,42px);font-size:14px}
   .filters .sel {max-width:100%}
 }
 @media(max-height:875px) {
-  .z-group p {padding-top:8px;padding-bottom:2px}
+  .rail .nav .z-toggle {padding-top:8px;padding-bottom:2px}
   .brand {padding-block:11px}
 }
 @media(min-width:821px) and (max-height:780px) {
-  .rail .nav button {height:clamp(30px,calc((100dvh - 348px) / 12),36px)}
-  .z-group p {padding-top:6px}
+  .rail .nav button[data-p] {height:clamp(30px,calc((100dvh - 348px) / 12),36px)}
+  .rail .nav .z-toggle {padding-top:6px}
   .rail .nav button[aria-current]::before {top:50%;transform:translateY(-50%)}
 }
 @media(max-height:480px) {
