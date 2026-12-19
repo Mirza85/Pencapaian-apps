@@ -959,6 +959,161 @@
     if (fn === 'sku') clearSkuCache();
     return Object.assign({}, res, { sheetResult });
   }
+  function wibDateOffsetStr(daysAgo) {
+    return new Date(Date.now() + 7 * 3600000 - daysAgo * 86400000).toISOString().slice(0, 10);
+  }
+  async function syncShopeeOrdersIncremental(opts) {
+    const shops = Array.isArray(opts && opts.shops) ? opts.shops : [];
+    const days = Math.min(90, Math.max(1, Number((opts && opts.days) || 30)));
+    const forceAll = Boolean(opts && opts.forceAll);
+    const onProgress = typeof (opts && opts.onProgress) === 'function' ? opts.onProgress : function () {};
+    if (!shops.length) throw new Error('Belum ada toko Shopee terhubung untuk di-sync.');
+
+    // Ambil daftar arsip lintas bulan agar tanggal lama (>2 hari lalu) yang sudah ada bisa di-skip otomatis
+    onProgress({ phase: 'check', text: 'Memeriksa arsip pesanan harian di Cloudflare KV...' });
+    const existingRes = await apiJson('/api/shopee/data?fn=orders&shop_id=all&month=all&demo=0', { method: 'GET' }).catch(() => ({ items: [] }));
+    const archivedSet = new Set(
+      ((existingRes && existingRes.items) || []).map((it) => `${it.shop_id}|${it.date}`)
+    );
+
+    const allDates = [];
+    for (let d = 0; d < days; d++) allDates.push(wibDateOffsetStr(d));
+
+    let syncedDays = 0;
+    let skippedDays = 0;
+    let totalOrdersProcessed = 0;
+    let insSum = 0;
+    let updSum = 0;
+    let sheetOk = false;
+    let sheetErr = '';
+    const allWarnings = [];
+    const hasSheet = Boolean(isAdminRole() && getConfig().appsScriptUrl);
+
+    for (let sIdx = 0; sIdx < shops.length; sIdx++) {
+      const shop = shops[sIdx];
+      const sid = String(shop.shop_id);
+      const sName = shop.shop_name || ('Shop #' + sid);
+      const targetDates = allDates.filter((dt, dayIdx) => {
+        if (forceAll || dayIdx <= 2) return true;
+        if (archivedSet.has(`${sid}|${dt}`)) {
+          skippedDays++;
+          return false;
+        }
+        return true;
+      });
+      if (!targetDates.length) continue;
+
+      const shopRecords = [];
+      for (let dIdx = 0; dIdx < targetDates.length; dIdx++) {
+        const dt = targetDates[dIdx];
+        let cursor = '';
+        let hasMore = true;
+        let chunkNo = 0;
+        const acc = {
+          id: `${sid}|${dt}`,
+          shop_id: sid,
+          shop_name: sName,
+          month: dt.slice(0, 7),
+          date: dt,
+          total_orders: 0, total_qty: 0, total_omzet: 0,
+          seller_orders: 0, seller_qty: 0, seller_omzet: 0,
+          fbs_orders: 0, fbs_qty: 0, fbs_omzet: 0,
+          cancelled_orders: 0, unpaid_orders: 0,
+          sku_json: [],
+          synced_at: new Date().toISOString(),
+        };
+        const skuMap = new Map();
+
+        while (hasMore) {
+          chunkNo++;
+          onProgress({
+            phase: 'fetch',
+            shopIndex: sIdx + 1,
+            shopTotal: shops.length,
+            shopName: sName,
+            date: dt,
+            dateIndex: dIdx + 1,
+            dateTotal: targetDates.length,
+            chunkNo,
+            ordersSoFar: totalOrdersProcessed + acc.total_orders,
+            text: `Toko ${sIdx + 1}/${shops.length}: ${sName} • Tgl ${dt} (${dIdx + 1}/${targetDates.length})${chunkNo > 1 ? ' batch #' + chunkNo : ''} • ${totalOrdersProcessed + acc.total_orders} pesanan...`,
+          });
+          const res = await apiJson('/api/shopee/sync', {
+            method: 'POST',
+            body: JSON.stringify({ fn: 'orders', shop_id: sid, date: dt, cursor }),
+          });
+          if (Array.isArray(res.warnings) && res.warnings.length) {
+            res.warnings.forEach((w) => { if (allWarnings.indexOf(w) < 0) allWarnings.push(w); });
+          }
+          const st = res.stats || {};
+          acc.total_orders += Number(st.total_orders || 0);
+          acc.total_qty += Number(st.total_qty || 0);
+          acc.total_omzet += Number(st.total_omzet || 0);
+          acc.seller_orders += Number(st.seller_orders || 0);
+          acc.seller_qty += Number(st.seller_qty || 0);
+          acc.seller_omzet += Number(st.seller_omzet || 0);
+          acc.fbs_orders += Number(st.fbs_orders || 0);
+          acc.fbs_qty += Number(st.fbs_qty || 0);
+          acc.fbs_omzet += Number(st.fbs_omzet || 0);
+          acc.cancelled_orders += Number(st.cancelled_orders || 0);
+          acc.unpaid_orders += Number(st.unpaid_orders || 0);
+          (st.sku_rows || []).forEach((sr) => {
+            const skKey = `${sr.item_id || ''}|${sr.sku || sr.product_name || ''}`;
+            const prev = skuMap.get(skKey) || {
+              item_id: sr.item_id || '',
+              sku: sr.sku || '',
+              product_name: sr.product_name || '-',
+              seller_orders: 0, seller_qty: 0, seller_omzet: 0,
+              fbs_orders: 0, fbs_qty: 0, fbs_omzet: 0,
+            };
+            prev.seller_orders += Number(sr.seller_orders || 0);
+            prev.seller_qty += Number(sr.seller_qty || 0);
+            prev.seller_omzet += Number(sr.seller_omzet || 0);
+            prev.fbs_orders += Number(sr.fbs_orders || 0);
+            prev.fbs_qty += Number(sr.fbs_qty || 0);
+            prev.fbs_omzet += Number(sr.fbs_omzet || 0);
+            skuMap.set(skKey, prev);
+          });
+          hasMore = Boolean(res.hasMore && res.nextCursor);
+          cursor = res.nextCursor || '';
+        }
+
+        acc.sku_json = Array.from(skuMap.values())
+          .sort((a, b) => (b.seller_orders + b.fbs_orders) - (a.seller_orders + a.fbs_orders))
+          .slice(0, 40);
+        acc.synced_at = new Date().toISOString();
+        shopRecords.push(acc);
+        syncedDays++;
+        totalOrdersProcessed += acc.total_orders;
+      }
+
+      if (shopRecords.length) {
+        onProgress({ phase: 'save', text: `Mengarsipkan ${shopRecords.length} hari ${sName} ke Cloudflare KV${hasSheet ? ' & Google Sheet' : ''}...` });
+        await importShopeeRecords('orders', shopRecords, []);
+        if (hasSheet) {
+          try {
+            const shRes = await saveShopeeArchiveToSheet('orders', shopRecords, []);
+            if (shRes && shRes.ok) {
+              sheetOk = true;
+              insSum += Number(shRes.inserted || 0);
+              updSum += Number(shRes.updated || 0);
+            }
+          } catch (e) {
+            if (!sheetErr) sheetErr = e && e.message ? e.message : String(e);
+          }
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      syncedDays,
+      skippedDays,
+      totalOrdersProcessed,
+      sheetResult: hasSheet ? (sheetOk ? { ok: true, inserted: insSum, updated: updSum } : (sheetErr ? { ok: false, error: sheetErr } : null)) : null,
+      warnings: allWarnings,
+    };
+  }
   async function uploadShopeeMediaFile(file, store, kind) {
     if (!window.ZymunoParsers || !window.ZymunoParsers.parseShopeeMediaUploadFile) {
       throw new Error('Parser Live/Video XLSX belum dimuat.');
@@ -1036,6 +1191,7 @@
     saveShopeeUserId: saveShopeeUserId,
     fetchShopeeData: fetchShopeeData,
     syncShopeeData: syncShopeeData,
+    syncShopeeOrdersIncremental: syncShopeeOrdersIncremental,
     getCachedSkuData: getCachedSkuData,
     setCachedSkuData: setCachedSkuData,
     clearSkuCache: clearSkuCache,

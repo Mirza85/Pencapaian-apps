@@ -31,6 +31,7 @@ const CONFIG = {
   AKUISISI_INCLUDE_NON_IKLAN: false,
   SHEET_TINJAUAN: 'Tinjauan Produk',
   SHEET_SHOPEE_RETURN: 'Shopee API Return',
+  SHEET_SHOPEE_ORDERS: 'Shopee API Pesanan',
   SHEET_SHOPEE_ADS: 'Shopee API Iklan',
   SHEET_SHOPEE_LIVE: 'Shopee API Live',
   SHEET_SHOPEE_VIDEO: 'Shopee API Video',
@@ -1778,6 +1779,25 @@ const SHOPEE_ARCHIVE_SCHEMAS = {
     ],
     numericFields: { qty: true, refund_amount: true, order_amount: true, amount_before_discount: true }
   },
+  orders: {
+    sheetConfig: 'SHEET_SHOPEE_ORDERS',
+    defaultName: 'Shopee API Pesanan',
+    headers: [
+      'id', 'shop_id', 'shop_name', 'month', 'date',
+      'total_orders', 'total_qty', 'total_omzet',
+      'seller_orders', 'seller_qty', 'seller_omzet',
+      'fbs_orders', 'fbs_qty', 'fbs_omzet',
+      'cancelled_orders', 'unpaid_orders',
+      'sku_json', 'synced_at'
+    ],
+    numericFields: {
+      total_orders: true, total_qty: true, total_omzet: true,
+      seller_orders: true, seller_qty: true, seller_omzet: true,
+      fbs_orders: true, fbs_qty: true, fbs_omzet: true,
+      cancelled_orders: true, unpaid_orders: true
+    },
+    jsonFields: { sku_json: true }
+  },
   sku: {
     sheetConfig: 'SHEET_SHOPEE_SKU',
     defaultName: 'Shopee API SKU',
@@ -1963,7 +1983,7 @@ function saveShopeeArchive_(body) {
       const shopIdStr = String(rec.shop_id || body.shop_id || '');
       const fallbackId = fn === 'returns'
         ? (shopIdStr + '|' + String(rec.return_sn || rec.order_sn || dateStr))
-        : (fn === 'ads'
+        : ((fn === 'ads' || fn === 'orders')
           ? (shopIdStr + '|' + dateStr)
           : (fn === 'sku'
             ? (shopIdStr + '|' + String(rec.item_id || '') + '|' + String(rec.model_id || '0'))
@@ -1978,8 +1998,8 @@ function saveShopeeArchive_(body) {
         if (h === 'synced_at') return String(rec.synced_at || nowIso);
         if (h === 'fileName') return safeArchiveCell_(rec.fileName || body.fileName || '');
         if (h === 'driveFileUrl') return String(driveInfo.driveFileUrl || rec.driveFileUrl || '');
-        if (h === 'campaigns_json') {
-          const list = rec.campaigns_json || rec.campaigns || [];
+        if (h === 'campaigns_json' || h === 'sku_json') {
+          const list = rec[h] || (h === 'campaigns_json' ? rec.campaigns : rec.sku_rows) || [];
           return typeof list === 'string' ? list : JSON.stringify(list);
         }
         if (schema.numericFields && schema.numericFields[h]) return num_(rec[h]);

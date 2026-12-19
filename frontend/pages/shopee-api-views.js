@@ -213,6 +213,169 @@
         h('thead', null, h('tr', null, ['Tanggal', 'Toko', 'Kategori', 'No. Return', 'No. Pesanan', 'Produk & SKU', 'Botol', 'Alasan', 'Status & Solusi', 'Nominal'].map(function (t) { return h('th', { text: t }); }))),
         tbody
       ));
+    } else if (state.fn === 'orders') {
+      var sOrd = items.reduce(function (t, x) { return t + Number(x.seller_orders || 0); }, 0);
+      var fOrd = items.reduce(function (t, x) { return t + Number(x.fbs_orders || 0); }, 0);
+      var sQty = items.reduce(function (t, x) { return t + Number(x.seller_qty || 0); }, 0);
+      var fQty = items.reduce(function (t, x) { return t + Number(x.fbs_qty || 0); }, 0);
+      var sOmz = items.reduce(function (t, x) { return t + Number(x.seller_omzet || 0); }, 0);
+      var fOmz = items.reduce(function (t, x) { return t + Number(x.fbs_omzet || 0); }, 0);
+      var cancOrd = items.reduce(function (t, x) { return t + Number(x.cancelled_orders || 0); }, 0);
+      var unpaidOrd = items.reduce(function (t, x) { return t + Number(x.unpaid_orders || 0); }, 0);
+      var totOrd = sOrd + fOrd;
+      var totQty = sQty + fQty;
+      var totOmz = sOmz + fOmz;
+      var sOrdPct = totOrd > 0 ? sOrd / totOrd : 0;
+      var fOrdPct = totOrd > 0 ? fOrd / totOrd : 0;
+      var sOmzPct = totOmz > 0 ? sOmz / totOmz : 0;
+      var fOmzPct = totOmz > 0 ? fOmz / totOmz : 0;
+
+      setTile(pg, 'S1', 'Gudang Sendiri (Penjual)', f0(sOrd) + ' pesanan (' + pct(sOrdPct, 1) + ')', f0(sQty) + ' botol • Omzet: ' + rpShort(sOmz) + ' (' + pct(sOmzPct, 1) + ')');
+      setTile(pg, 'S2', 'Gudang Shopee (FBS)', f0(fOrd) + ' pesanan (' + pct(fOrdPct, 1) + ')', f0(fQty) + ' botol • Omzet: ' + rpShort(fOmz) + ' (' + pct(fOmzPct, 1) + ')');
+      setTile(pg, 'S3', 'Total Pesanan Valid', f0(totOrd) + ' pesanan', f0(totQty) + ' botol • Omzet: ' + rpShort(totOmz));
+      clear(r.minis);
+      [
+        ['Rasio Order (Kita / FBS)', pct(sOrdPct, 1) + ' / ' + pct(fOrdPct, 1)],
+        ['Rasio Omzet (Kita / FBS)', pct(sOmzPct, 1) + ' / ' + pct(fOmzPct, 1)],
+        ['Rata-rata Nilai / Order', rpFull(totOrd > 0 ? totOmz / totOrd : 0)],
+        ['Batal / Belum Bayar', f0(cancOrd) + ' batal • ' + f0(unpaidOrd) + ' unpaid']
+      ].forEach(function (m) { r.minis.appendChild(h('div', null, h('dt', { text: m[0] }), h('dd', { text: m[1] }))); });
+
+      r.bkPanel.hidden = items.length === 0;
+      if (items.length > 0) {
+        var shopMap = {}, prodMap = {};
+        items.forEach(function (it) {
+          var sid = String(it.shop_id || it.shop_name || 'Shopee');
+          if (!shopMap[sid]) shopMap[sid] = { name: it.shop_name || ('Shop #' + sid), sOrd: 0, fOrd: 0, sOmz: 0, fOmz: 0 };
+          shopMap[sid].sOrd += Number(it.seller_orders || 0);
+          shopMap[sid].fOrd += Number(it.fbs_orders || 0);
+          shopMap[sid].sOmz += Number(it.seller_omzet || 0);
+          shopMap[sid].fOmz += Number(it.fbs_omzet || 0);
+
+          var skus = Array.isArray(it.sku_json) ? it.sku_json : [];
+          skus.forEach(function (sk) {
+            var pk = String(sk.item_id || '') + '|' + String(sk.sku || sk.product_name || '');
+            if (!prodMap[pk]) prodMap[pk] = { name: sk.product_name || '-', sku: sk.sku || '', sOrd: 0, fOrd: 0, sQty: 0, fQty: 0, omz: 0 };
+            prodMap[pk].sOrd += Number(sk.seller_orders || 0);
+            prodMap[pk].fOrd += Number(sk.fbs_orders || 0);
+            prodMap[pk].sQty += Number(sk.seller_qty || 0);
+            prodMap[pk].fQty += Number(sk.fbs_qty || 0);
+            prodMap[pk].omz += Number(sk.seller_omzet || 0) + Number(sk.fbs_omzet || 0);
+          });
+        });
+        var shopParts = Object.keys(shopMap).map(function (k, idx) {
+          var sh = shopMap[k];
+          var shTot = sh.sOrd + sh.fOrd;
+          var shFbsPct = shTot > 0 ? sh.fOrd / shTot : 0;
+          var shSelPct = shTot > 0 ? sh.sOrd / shTot : 0;
+          var COLORS = ['var(--c-mp)', 'var(--c-bersih)', 'var(--c-platform)', 'var(--c-iklan)'];
+          return {
+            name: sh.name,
+            value: shTot,
+            text: f0(shTot) + ' ord (' + pct(totOrd > 0 ? shTot / totOrd : 0, 1) + ')',
+            sub: 'Kita ' + pct(shSelPct, 1) + ' (' + f0(sh.sOrd) + ') • FBS ' + pct(shFbsPct, 1) + ' (' + f0(sh.fOrd) + ')',
+            color: COLORS[idx % COLORS.length]
+          };
+        }).sort(function (a, b) { return b.value - a.value; });
+
+        var prodList = Object.keys(prodMap).map(function (k) { return prodMap[k]; }).sort(function (a, b) { return (b.sOrd + b.fOrd) - (a.sOrd + a.fOrd); }).slice(0, 10);
+        r.bkHead.textContent = 'Kontribusi per Toko & Produk (Gudang Kita vs FBS)';
+        r.bkSub.textContent = 'Perbandingan porsi fulfillment gudang penjual vs Gudang Shopee pada ' + activeMonthLabel + '.';
+        clear(r.bkHost);
+        r.bkHost.appendChild(h('div', { class: 'contrib' }, stackBlock('Porsi Pesanan & FBS per Toko', shopParts)));
+        r.bkHost.appendChild(h('div', { class: 'contrib' },
+          h('p', { class: 'contrib-title', text: 'Top Produk: Gudang Kita vs FBS (' + prodList.length + ')' }),
+          prodList.length
+            ? h('table', { class: 'narrow' },
+                h('thead', null, h('tr', null, ['Produk & SKU', 'Gudang Kita', 'FBS Shopee', 'Botol', 'Omzet'].map(function (t) { return h('th', { text: t }); }))),
+                h('tbody', null, prodList.map(function (p) {
+                  var pTot = p.sOrd + p.fOrd;
+                  return h('tr', null,
+                    h('td', null, h('span', { text: p.name.slice(0, 34) }), p.sku ? h('span', { class: 'sp-sku-meta', text: 'SKU: ' + p.sku }) : null),
+                    h('td', { text: f0(p.sOrd) + ' (' + pct(pTot > 0 ? p.sOrd / pTot : 0, 0) + ')' }),
+                    h('td', { text: f0(p.fOrd) + ' (' + pct(pTot > 0 ? p.fOrd / pTot : 0, 0) + ')' }),
+                    h('td', { text: f0(p.sQty + p.fQty) }),
+                    h('td', { text: rpShort(p.omz) })
+                  );
+                }))
+              )
+            : h('p', { class: 'p-sub', text: 'Detail SKU muncul setelah sinkronisasi pesanan.' })
+        ));
+      }
+
+      // Agregasi grafik harian (gabung seluruh toko per tanggal)
+      var oByDay = {}, oDayList = [];
+      items.forEach(function (it) {
+        var dt = it.date || '2026-12-01';
+        if (!oByDay[dt]) {
+          oByDay[dt] = { date: dt, sOrd: 0, fOrd: 0, sOmz: 0, fOmz: 0, totOrd: 0 };
+          oDayList.push(oByDay[dt]);
+        }
+        oByDay[dt].sOrd += Number(it.seller_orders || 0);
+        oByDay[dt].fOrd += Number(it.fbs_orders || 0);
+        oByDay[dt].sOmz += Number(it.seller_omzet || 0);
+        oByDay[dt].fOmz += Number(it.fbs_omzet || 0);
+        oByDay[dt].totOrd += Number(it.seller_orders || 0) + Number(it.fbs_orders || 0);
+      });
+      oDayList.sort(function (a, b) { return a.date.localeCompare(b.date); });
+      var oMap = {}, oSeriesByDay = {};
+      oDayList.forEach(function (x, i) {
+        x._d = i + 1;
+        oMap[x._d] = x;
+        oSeriesByDay[x._d] = [x.sOrd, x.fOrd];
+      });
+      var maxOrdDay = Math.max.apply(null, oDayList.map(function (x) { return x.totOrd; }).concat([10]));
+      r.chHead.textContent = 'Grafik Harian Pesanan: Gudang Sendiri vs FBS';
+      r.chSub.textContent = 'Jumlah pesanan harian valid dari gudang penjual vs Gudang Shopee (' + activeMonthLabel + ').';
+      var oSeries = [
+        { color: 'var(--c-mp)', label: 'Gudang Sendiri (Penjual)' },
+        { color: 'var(--c-bersih)', label: 'Gudang Shopee (FBS)' }
+      ];
+      legend(r.chLeg, oSeries);
+      pg.redraws = [function () {
+        if (!oDayList.length) { clear(r.chHost).textContent = 'Belum ada arsip pesanan harian di periode ini.'; return; }
+        stackedChart(r.chHost, {
+          n: oDayList.length, last: oDayList.length, max: maxOrdDay, height: 220, fmtTick: f0, aria: 'Pesanan harian Gudang Sendiri vs FBS',
+          byDay: oSeriesByDay,
+          series: oSeries,
+          has: function (d) { return !!oMap[d]; },
+          tip: function (d) {
+            var x = oMap[d]; if (!x) return null;
+            var sp = x.totOrd > 0 ? x.sOrd / x.totOrd : 0;
+            var fp = x.totOrd > 0 ? x.fOrd / x.totOrd : 0;
+            return {
+              title: x.date,
+              rows: [
+                { color: 'var(--c-mp)', label: 'Gudang Kita (' + pct(sp, 1) + ')', value: f0(x.sOrd) + ' ord • ' + rpShort(x.sOmz) },
+                { color: 'var(--c-bersih)', label: 'Gudang Shopee FBS (' + pct(fp, 1) + ')', value: f0(x.fOrd) + ' ord • ' + rpShort(x.fOmz) }
+              ],
+              foot: [{ label: 'Total Valid', value: f0(x.totOrd) + ' ord • ' + rpFull(x.sOmz + x.fOmz) }]
+            };
+          }
+        });
+      }];
+      pg.draw();
+
+      r.tbHead.textContent = 'Rekap Harian Pesanan Gudang vs FBS';
+      r.tbSub.textContent = 'Menampilkan ' + items.length + ' baris arsip harian (' + activeMonthLabel + ') • Tersimpan di Cloudflare KV & Google Sheet.';
+      var otBody = h('tbody', null, items.map(function (it) {
+        var so = Number(it.seller_orders || 0), fo = Number(it.fbs_orders || 0), to = so + fo;
+        return h('tr', null,
+          h('td', { text: it.date || '–' }),
+          h('td', { text: it.shop_name || ('Shop #' + it.shop_id) }),
+          h('td', { text: f0(to) }),
+          h('td', { text: f0(so) + ' (' + pct(to > 0 ? so / to : 0, 1) + ')' }),
+          h('td', { text: rpShort(it.seller_omzet || 0) }),
+          h('td', { text: f0(fo) + ' (' + pct(to > 0 ? fo / to : 0, 1) + ')' }),
+          h('td', { text: rpShort(it.fbs_omzet || 0) }),
+          h('td', { text: f0(it.seller_qty || 0) + ' / ' + f0(it.fbs_qty || 0) }),
+          h('td', { text: f0(it.cancelled_orders || 0) + ' / ' + f0(it.unpaid_orders || 0) })
+        );
+      }));
+      clear(r.tbHost).appendChild(h('table', { class: 'wide' },
+        h('thead', null, h('tr', null, ['Tanggal', 'Toko', 'Total Ord', 'Gudang Kita', 'Omzet Kita', 'FBS Shopee', 'Omzet FBS', 'Botol (Kita/FBS)', 'Batal / Unpaid'].map(function (t) { return h('th', { text: t }); }))),
+        otBody
+      ));
     } else if (state.fn === 'ads') {
       var bTotal = items.reduce(function (t, x) { return t + Number(x.expense || 0); }, 0);
       var oTotal = items.reduce(function (t, x) { return t + Number(x.broad_gmv || 0); }, 0);

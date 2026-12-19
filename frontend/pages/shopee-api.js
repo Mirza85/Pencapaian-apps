@@ -7,7 +7,7 @@
   var shopeeApiPage = (function () {
     var pg = { id: 'shopee-api', nav: 'shopee-api', r: {}, redraws: [] };
     pg.el = h('section', { class: 'page', 'data-page': 'shopee-api', hidden: true });
-    var state = { fn: 'returns', retCat: 'all', shopId: 'all', month: '', syncDays: 30, demo: false, loading: false, seq: 0, syncing: false, lastData: null, cfg: null, shops: null, msg: '', msgErr: false, upStatus: '', upErr: false };
+    var state = { fn: 'returns', retCat: 'all', shopId: 'all', month: '', syncDays: 30, forceOrders: false, demo: false, loading: false, seq: 0, syncing: false, lastData: null, cfg: null, shops: null, msg: '', msgErr: false, upStatus: '', upErr: false };
     var SP_MONTH_NAMES = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
     function fmtMonthYm(ym) {
       if (!ym || ym === 'all') return 'Semua Bulan';
@@ -21,6 +21,7 @@
         var r = pg.r;
         r.fnSel = h('select', { class: 'sel', 'aria-label': 'Fungsi API Shopee' },
           h('option', { value: 'returns', text: 'Data Return & Refund' }),
+          h('option', { value: 'orders', text: 'Data Pesanan (Gudang vs FBS)' }),
           h('option', { value: 'ads', text: 'Data Iklan' }),
           h('option', { value: 'livestream', text: 'Live Streaming' }),
           h('option', { value: 'video', text: 'Shopee Video' }),
@@ -157,6 +158,22 @@
 
     function renderMediaUploadPanel(isRev) {
       clear(r.mediaPanel);
+      if (state.fn === 'orders' && !isRev && !state.demo) {
+        r.mediaPanel.hidden = false;
+        var forceChk = h('input', { type: 'checkbox', checked: !!state.forceOrders });
+        forceChk.addEventListener('change', function () { state.forceOrders = !!forceChk.checked; });
+        r.mediaPanel.appendChild(h('div', { class: 'p-head', style: 'margin-bottom:4px' },
+          h('div', null,
+            h('h2', { text: 'Sync Bertahap Pesanan Penjual vs Gudang Shopee (FBS)' }),
+            h('p', { class: 'p-sub', text: 'Menarik pesanan per toko & per hari secara otomatis (aman dari kuota subrequest Cloudflare & menyimpan rekap harian ke KV + Google Sheet "Shopee API Pesanan"). Tanggal >2 hari lalu yang sudah diarsipkan otomatis dilewati.' })
+          )
+        ));
+        r.mediaPanel.appendChild(h('label', { style: 'display:inline-flex;align-items:center;gap:8px;font-size:13px;cursor:pointer' },
+          forceChk,
+          h('span', { text: 'Tarik ulang paksa tanggal lama (>2 hari lalu) yang sudah ada di arsip' })
+        ));
+        return;
+      }
       if ((state.fn !== 'livestream' && state.fn !== 'video') || isRev || state.demo) {
         r.mediaPanel.hidden = true;
         return;
@@ -251,6 +268,46 @@
       state.syncing = true;
       r.syncBtn.disabled = true;
       r.syncBtn.textContent = 'Menyinkronkan...';
+
+      if (state.fn === 'orders') {
+        var orderShops = state.shopId === 'all'
+          ? (state.shops || []).slice()
+          : (state.shops || []).filter(function (s) { return String(s.shop_id) === String(state.shopId); });
+        setStatus(pg, false, 'Menyiapkan sync bertahap pesanan ' + state.syncDays + ' hari...');
+        hy.syncShopeeOrdersIncremental({
+          shops: orderShops,
+          days: state.syncDays,
+          forceAll: !!state.forceOrders,
+          onProgress: function (p) { if (p && p.text) setStatus(pg, false, p.text); }
+        }).then(function (syncInfo) {
+          return hy.fetchShopeeData({ fn: 'orders', shop_id: state.shopId, month: state.month, days: state.syncDays, demo: false }).then(function (combined) {
+            state.syncing = false;
+            r.syncBtn.disabled = false;
+            r.syncBtn.textContent = 'Sync Shopee';
+            state.lastData = combined;
+            if (combined.month) state.month = combined.month;
+            populateArchiveMonths(combined.months, combined.month);
+            var shMsg = '';
+            if (syncInfo.sheetResult && syncInfo.sheetResult.ok) {
+              shMsg = ' • Arsip Google Sheet OK (' + syncInfo.sheetResult.inserted + ' baru, ' + syncInfo.sheetResult.updated + ' update)';
+            } else if (syncInfo.sheetResult && syncInfo.sheetResult.error) {
+              shMsg = ' • KV OK (Sheet belum diperbarui: ' + syncInfo.sheetResult.error + ')';
+            }
+            var skipTxt = syncInfo.skippedDays ? (' • ' + syncInfo.skippedDays + ' hari arsip lama dilewati') : '';
+            var warns = (syncInfo.warnings || []).slice();
+            setStatus(pg, warns.length > 0, 'Sync Pesanan selesai (' + f0(syncInfo.totalOrdersProcessed || 0) + ' pesanan valid, ' + syncInfo.syncedDays + ' hari ditarik' + skipTxt + ')' + shMsg);
+            setBanner(warns.join(' ') || '', false);
+            renderDataView(combined);
+          });
+        }).catch(function (err) {
+          state.syncing = false;
+          r.syncBtn.disabled = false;
+          r.syncBtn.textContent = 'Sync Shopee';
+          setStatus(pg, true, 'Sync Pesanan gagal: ' + (err && err.message ? err.message : String(err)));
+          setBanner(err && err.message ? err.message : String(err), true);
+        });
+        return;
+      }
 
       var shopsToSync = (state.shopId === 'all' && Array.isArray(state.shops) && state.shops.length > 1)
         ? state.shops.slice()

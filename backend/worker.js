@@ -1043,6 +1043,9 @@ async function handleApi(request, url, env) {
       warnings.push('Arsip data belum disinkronkan oleh Admin.');
     }
 
+    if (fn === 'orders' && !archive.items.length) {
+      warnings.push('Arsip pesanan belum disinkronkan. Klik "Sync Shopee" untuk menarik pesanan penjual vs Gudang Shopee (FBS) secara bertahap.');
+    }
     if (fn === 'livestream' && !archive.items.length) {
       warnings.push('Shopee Open API v2 untuk Seller In-House tidak menyediakan endpoint daftar sesi Live massal per toko. Upload ekspor Excel/CSV Live dari Shopee Seller Centre di bawah agar tersimpan ke Google Sheet, Drive, dan filter per bulan.');
     }
@@ -1089,6 +1092,12 @@ async function handleApi(request, url, env) {
       return jsonRes({ ok: false, error: 'Belum ada toko Shopee terhubung untuk di-sync.' }, 400);
     }
 
+    if (fn === 'orders') {
+      const targetShop = selected[0];
+      const chunkRes = await syncShopeeOrdersChunk(env, cfg, targetShop, shops, body);
+      return jsonRes(chunkRes);
+    }
+
     const syncRes = await syncShopeeFn(env, cfg, fn, selected, shops, days, body);
     const targetMonth = monthParam || (syncRes.touchedMonths[0] || '');
     const archive = await readArchivePayload(env, fn, selected, targetMonth, shopFilter);
@@ -1121,7 +1130,7 @@ async function handleApi(request, url, env) {
     const fn = String(body.fn || '').toLowerCase();
     const records = Array.isArray(body.records) ? body.records : [];
     const campaigns = Array.isArray(body.campaigns) ? body.campaigns : [];
-    if (!['returns', 'ads', 'livestream', 'video', 'sku'].includes(fn)) {
+    if (!['returns', 'ads', 'livestream', 'video', 'sku', 'orders'].includes(fn)) {
       return jsonRes({ ok: false, error: 'Fungsi import tidak valid.' }, 400);
     }
     if (!records.length) {
@@ -1159,7 +1168,7 @@ function recordUniqueId(fn, rec) {
   if (rec.id) return String(rec.id);
   const sid = String(rec.shop_id || '');
   if (fn === 'returns') return `${sid}|${rec.return_sn || rec.order_sn || rec.date || ''}`;
-  if (fn === 'ads') return `${sid}|${rec.date || ''}`;
+  if (fn === 'ads' || fn === 'orders') return `${sid}|${rec.date || ''}`;
   if (fn === 'sku') return `${sid}|${rec.item_id || ''}|${rec.model_id || '0'}`;
   return `${sid}|${rec.session_id || rec.video_id || rec.date || ''}|${rec.title || ''}`;
 }
@@ -1433,6 +1442,206 @@ function normalizeDdMmYyyyToIso(rawDt) {
   const s = String(rawDt || '').trim();
   if (/^\d{2}-\d{2}-\d{4}$/.test(s)) return s.split('-').reverse().join('-');
   return s;
+}
+
+async function syncShopeeOrdersChunk(env, cfg, rawShop, allShops, body = {}) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || ''))
+    ? String(body.date)
+    : wibDateFromSec(nowSec);
+  const dayStartSec = Math.floor(Date.parse(dateStr + 'T00:00:00+07:00') / 1000);
+  const dayEndSec = Math.min(nowSec, dayStartSec + 86399);
+  const warnings = [];
+  if (!Number.isFinite(dayStartSec) || dayStartSec > nowSec || dayEndSec < dayStartSec) {
+    return {
+      ok: true,
+      fn: 'orders',
+      chunked: true,
+      shop_id: String(rawShop.shop_id),
+      shop_name: rawShop.shop_name || ('Shop #' + rawShop.shop_id),
+      date: dateStr,
+      month: dateStr.slice(0, 7),
+      nextCursor: '',
+      hasMore: false,
+      stats: {
+        total_orders: 0, total_qty: 0, total_omzet: 0,
+        seller_orders: 0, seller_qty: 0, seller_omzet: 0,
+        fbs_orders: 0, fbs_qty: 0, fbs_omzet: 0,
+        cancelled_orders: 0, unpaid_orders: 0,
+        sku_rows: [],
+      },
+      warnings,
+    };
+  }
+
+  const subreqBudget = { used: 0, limit: 43 };
+  const canCall = () => subreqBudget.used < subreqBudget.limit;
+  const countedShopCall = async (shop, path, method, params = {}, bodyObj = null) => {
+    subreqBudget.used++;
+    return shopeeShopCall(cfg, shop, path, method, params, bodyObj);
+  };
+
+  const needRefresh = !rawShop.expire_at || rawShop.expire_at - nowSec <= 300;
+  if (needRefresh) subreqBudget.used++;
+  const shop = await ensureValidShopToken(env, cfg, rawShop, allShops);
+
+  let cursor = String(body.cursor || '');
+  let hasMore = false;
+  let listPages = 0;
+  let unpaidOrders = 0;
+  let cancelledOrders = 0;
+  const validSns = [];
+  const seenSns = new Set();
+
+  // Keep enough subrequest budget reserved so every valid order_sn fetched in this slice gets get_order_detail
+  while (listPages < 10 && validSns.length < 650 && subreqBudget.used < 18) {
+    listPages++;
+    const params = {
+      time_range_field: 'create_time',
+      time_from: dayStartSec,
+      time_to: dayEndSec,
+      page_size: 100,
+      response_optional_fields: 'order_status',
+    };
+    if (cursor) params.cursor = cursor;
+    const oRes = await countedShopCall(shop, '/api/v2/order/get_order_list', 'GET', params);
+    const resp = oRes.response || {};
+    const list = Array.isArray(resp.order_list) ? resp.order_list : [];
+    for (const o of list) {
+      const osn = String((o && o.order_sn) || '');
+      if (!osn || seenSns.has(osn)) continue;
+      seenSns.add(osn);
+      const st = String((o && o.order_status) || '').toUpperCase();
+      if (st === 'UNPAID') {
+        unpaidOrders++;
+      } else if (st === 'CANCELLED' || st === 'IN_CANCEL') {
+        cancelledOrders++;
+      } else {
+        validSns.push(osn);
+      }
+    }
+    const nextCur = String(resp.next_cursor || '');
+    hasMore = Boolean(resp.more && nextCur);
+    cursor = nextCur;
+    if (!hasMore || !list.length) {
+      hasMore = false;
+      cursor = '';
+      break;
+    }
+  }
+
+  let sellerOrders = 0, sellerQty = 0, sellerOmzet = 0;
+  let fbsOrders = 0, fbsQty = 0, fbsOmzet = 0;
+  const skuMap = new Map();
+
+  for (let i = 0; i < validSns.length; i += 50) {
+    if (!canCall()) {
+      warnings.push(`${shop.shop_name} (${dateStr}): Sebagian detail pesanan terpotong kuota subrequest.`);
+      break;
+    }
+    const chunk = validSns.slice(i, i + 50);
+    const dRes = await countedShopCall(shop, '/api/v2/order/get_order_detail', 'GET', {
+      order_sn_list: chunk.join(','),
+      response_optional_fields: 'fulfillment_flag,item_list,total_amount,package_list',
+    });
+    const orders = (dRes.response && dRes.response.order_list) || [];
+    for (const ord of orders) {
+      const st = String(ord.order_status || '').toUpperCase();
+      if (st === 'UNPAID') {
+        unpaidOrders++;
+        continue;
+      }
+      if (st === 'CANCELLED' || st === 'IN_CANCEL') {
+        cancelledOrders++;
+        continue;
+      }
+      const ff = String(ord.fulfillment_flag || '').toLowerCase();
+      const pkgs = Array.isArray(ord.package_list) ? ord.package_list : [];
+      const pkgsFbs = pkgs.some((p) => p && /fulfilled_by_shopee|sbs|fbs/i.test(String(p.fulfillment_type || p.fulfillment_flag || '')));
+      const isFbs = ff === 'fulfilled_by_shopee' || (!ff && pkgsFbs);
+
+      const itemList = Array.isArray(ord.item_list) ? ord.item_list : [];
+      const ordQty = itemList.reduce((s, it) => s + Number(it.model_quantity_purchased || 1), 0) || 1;
+      const itemLines = itemList.map((it) => {
+        const q = Number(it.model_quantity_purchased || 1);
+        const rawAmt = Number(it.model_discounted_price || it.model_original_price || 0) * q;
+        return {
+          item_id: String(it.item_id || ''),
+          sku: String(it.model_sku || it.item_sku || it.item_id || ''),
+          product_name: String(it.item_name || '').trim() || '-',
+          qty: q,
+          rawAmt,
+        };
+      });
+      const itemSum = itemLines.reduce((s, x) => s + x.rawAmt, 0);
+      const ordAmt = Number(ord.total_amount || 0) || itemSum;
+
+      if (isFbs) {
+        fbsOrders++;
+        fbsQty += ordQty;
+        fbsOmzet += ordAmt;
+      } else {
+        sellerOrders++;
+        sellerQty += ordQty;
+        sellerOmzet += ordAmt;
+      }
+
+      const ordSkuSeen = new Set();
+      for (const ln of itemLines) {
+        const skKey = `${ln.item_id}|${ln.sku || ln.product_name}`;
+        let prev = skuMap.get(skKey);
+        if (!prev) {
+          prev = {
+            item_id: ln.item_id,
+            sku: ln.sku,
+            product_name: ln.product_name,
+            seller_orders: 0, seller_qty: 0, seller_omzet: 0,
+            fbs_orders: 0, fbs_qty: 0, fbs_omzet: 0,
+          };
+          skuMap.set(skKey, prev);
+        }
+        const lineAmt = itemSum > 0 ? Math.round((ln.rawAmt / itemSum) * ordAmt) : Math.round(ordAmt / Math.max(1, itemLines.length));
+        const isFirstForOrd = !ordSkuSeen.has(skKey);
+        ordSkuSeen.add(skKey);
+        if (isFbs) {
+          if (isFirstForOrd) prev.fbs_orders += 1;
+          prev.fbs_qty += ln.qty;
+          prev.fbs_omzet += lineAmt;
+        } else {
+          if (isFirstForOrd) prev.seller_orders += 1;
+          prev.seller_qty += ln.qty;
+          prev.seller_omzet += lineAmt;
+        }
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    fn: 'orders',
+    chunked: true,
+    shop_id: String(shop.shop_id),
+    shop_name: shop.shop_name || ('Shop #' + shop.shop_id),
+    date: dateStr,
+    month: dateStr.slice(0, 7),
+    nextCursor: hasMore ? cursor : '',
+    hasMore,
+    stats: {
+      total_orders: sellerOrders + fbsOrders,
+      total_qty: sellerQty + fbsQty,
+      total_omzet: sellerOmzet + fbsOmzet,
+      seller_orders: sellerOrders,
+      seller_qty: sellerQty,
+      seller_omzet: sellerOmzet,
+      fbs_orders: fbsOrders,
+      fbs_qty: fbsQty,
+      fbs_omzet: fbsOmzet,
+      cancelled_orders: cancelledOrders,
+      unpaid_orders: unpaidOrders,
+      sku_rows: Array.from(skuMap.values()),
+    },
+    warnings,
+  };
 }
 
 async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
@@ -2227,6 +2436,37 @@ function buildShopeeDemoPayload(fn, shopFilter, monthFilter, days) {
           orders: 16 + (i % 5) * 4,
           gmv: 2950000 + (i % 4) * 420000,
           source: 'sandbox_demo',
+        });
+      } else if (fn === 'orders') {
+        const sOrd = 320 + (i % 5) * 45 + (i % 2) * 30;
+        const fOrd = 210 + (i % 4) * 38;
+        const sQty = Math.round(sOrd * 1.45);
+        const fQty = Math.round(fOrd * 1.38);
+        const sOmz = sOrd * 178000;
+        const fOmz = fOrd * 174000;
+        allItems.push({
+          id: `${st.id}|${dt}`,
+          shop_id: st.id,
+          shop_name: st.name,
+          month: ym,
+          date: dt,
+          total_orders: sOrd + fOrd,
+          total_qty: sQty + fQty,
+          total_omzet: sOmz + fOmz,
+          seller_orders: sOrd,
+          seller_qty: sQty,
+          seller_omzet: sOmz,
+          fbs_orders: fOrd,
+          fbs_qty: fQty,
+          fbs_omzet: fOmz,
+          cancelled_orders: 18 + (i % 6),
+          unpaid_orders: 24 + (i % 7),
+          sku_json: [
+            { item_id: '49354603277', sku: 'ZYM-ESS-1BTL', product_name: 'Zymuno Madu Herbal 200ml', seller_orders: Math.round(sOrd * 0.62), seller_qty: Math.round(sQty * 0.62), seller_omzet: Math.round(sOmz * 0.62), fbs_orders: Math.round(fOrd * 0.68), fbs_qty: Math.round(fQty * 0.68), fbs_omzet: Math.round(fOmz * 0.68) },
+            { item_id: '49354603299', sku: 'ZYM-FEM-1BTL', product_name: 'Zymuno For Femme 200ml', seller_orders: Math.round(sOrd * 0.24), seller_qty: Math.round(sQty * 0.24), seller_omzet: Math.round(sOmz * 0.24), fbs_orders: Math.round(fOrd * 0.22), fbs_qty: Math.round(fQty * 0.22), fbs_omzet: Math.round(fOmz * 0.22) },
+            { item_id: '49354603311', sku: 'ZYM-MEN-1BTL', product_name: 'Zymuno For Men 200ml', seller_orders: Math.round(sOrd * 0.14), seller_qty: Math.round(sQty * 0.14), seller_omzet: Math.round(sOmz * 0.14), fbs_orders: Math.round(fOrd * 0.10), fbs_qty: Math.round(fQty * 0.10), fbs_omzet: Math.round(fOmz * 0.10) },
+          ],
+          synced_at: '2026-12-17T10:30:00Z',
         });
       }
     }
