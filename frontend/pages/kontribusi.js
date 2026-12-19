@@ -1,7 +1,7 @@
 /* Pencapaian Zymuno — Halaman Kontribusi */
 (function (Z) {
   'use strict';
-  var h = Z.h, s = Z.s, clear = Z.clear, nf = Z.nf, f0 = Z.f0, f2 = Z.f2, rpFull = Z.rpFull, rpShort = Z.rpShort, tickShort = Z.tickShort, pct = Z.pct, ui = Z.ui, VAR_NAME = Z.VAR_NAME, monthsOf = Z.monthsOf, monthByKey = Z.monthByKey, midx = Z.midx, shortMonth = Z.shortMonth, rowsOf = Z.rowsOf, summary = Z.summary, labelOmzet = Z.labelOmzet, pageShell = Z.pageShell, fillMonths = Z.fillMonths, setStatus = Z.setStatus, setNotices = Z.setNotices, guard = Z.guard, th = Z.th, dayTitle = Z.dayTitle, tileEl = Z.tileEl, setTile = Z.setTile, stackBlock = Z.stackBlock, minisFill = Z.minisFill, panelEl = Z.panelEl, tablePanel = Z.tablePanel, CH_IDS = Z.CH_IDS, chAvailable = Z.chAvailable, comboChart = Z.comboChart, legend = Z.legend, pages = Z.pages, kanalName = Z.kanalName, pickStores = Z.pickStores, validStoreKey = Z.validStoreKey, fillStoreSelect = Z.fillStoreSelect, fillChip = Z.fillChip, adDay = Z.adDay, adPick = Z.adPick, vrDay = Z.vrDay, vrPick = Z.vrPick;
+  var h = Z.h, s = Z.s, clear = Z.clear, nf = Z.nf, f0 = Z.f0, f2 = Z.f2, rpFull = Z.rpFull, rpShort = Z.rpShort, tickShort = Z.tickShort, pct = Z.pct, ui = Z.ui, VAR_NAME = Z.VAR_NAME, monthsOf = Z.monthsOf, monthByKey = Z.monthByKey, midx = Z.midx, shortMonth = Z.shortMonth, rowsOf = Z.rowsOf, sumRows = Z.sumRows, summary = Z.summary, labelOmzet = Z.labelOmzet, growthOf = Z.growthOf, growthText = Z.growthText, pageShell = Z.pageShell, fillMonths = Z.fillMonths, setStatus = Z.setStatus, setNotices = Z.setNotices, guard = Z.guard, th = Z.th, dayTitle = Z.dayTitle, growthTd = Z.growthTd, tileEl = Z.tileEl, setTile = Z.setTile, stackBlock = Z.stackBlock, minisFill = Z.minisFill, panelEl = Z.panelEl, tablePanel = Z.tablePanel, CH_IDS = Z.CH_IDS, chAvailable = Z.chAvailable, comboChart = Z.comboChart, legend = Z.legend, pages = Z.pages, kanalName = Z.kanalName, pickStores = Z.pickStores, validStoreKey = Z.validStoreKey, fillStoreSelect = Z.fillStoreSelect, fillChip = Z.fillChip, adDay = Z.adDay, adPick = Z.adPick, vrDay = Z.vrDay, vrPick = Z.vrPick;
 
   /* ================= halaman Kontribusi (Biaya/Omzet x Trafik) ================= */
   var kontribusiPage = (function () {
@@ -54,8 +54,8 @@
       h('section', { class: 'eq', 'aria-label': 'Ringkasan kontribusi biaya, omzet, dan trafik' },
         tileEl(pg, 'Biaya'), tileEl(pg, 'Omzet', '·'), tileEl(pg, 'Trafik', '=')),
       r.minis,
-      panelEl(pg, 'Biaya', 'Kontribusi Biaya (Clustered Column) vs Trafik Marketplace (Line)'),
-      panelEl(pg, 'Omzet', 'Kontribusi Omzet (Clustered Column) vs Trafik Marketplace (Line)'),
+      panelEl(pg, 'Biaya', 'Kontribusi Biaya (Stacked Column) vs Trafik Marketplace (Line)'),
+      panelEl(pg, 'Omzet', 'Kontribusi Omzet (Stacked Column) vs Trafik Marketplace (Line)'),
       tablePanel(pg, 'Table', 'Rincian Kontribusi & Trafik')
     ));
 
@@ -249,23 +249,79 @@
           if (missingStores.length) warns.push('Data trafik ' + mCur.label + ' belum mencakup toko: ' + missingStores.join(', ') + '. Garis trafik saat ini hanya menjumlahkan toko yang sudah di-upload.');
         }
       } else {
+        var monthTotalsUpTo = function (moObj, upToDay) {
+          var akMo = monthByKey('ak', moObj.key), crmMo = monthByKey('crm', moObj.key), mpMo = monthByKey('mp', moObj.key);
+          var akRows = akMo ? rowsOf('ak', akMo, varKey).filter(function (x) { return x.d <= upToDay; }) : [];
+          var crmRows = crmMo ? rowsOf('crm', crmMo, varKey).filter(function (x) { return x.d <= upToDay; }) : [];
+          var akSum = akMo ? sumRows('ak', akRows, akMo) : { biaya: 0, omz: 0 };
+          var crmSum = crmMo ? sumRows('crm', crmRows, crmMo) : { biaya: 0, omz: 0 };
+          var mpB = 0, mpO = 0;
+          if (!isSingleStore) {
+            var ch = selStores._channel || 'total';
+            var mpRows = mpMo ? rowsOf('mp', mpMo, ch).filter(function (x) { return x.d <= upToDay; }) : [];
+            var mpSum = mpMo ? sumRows('mp', mpRows, mpMo) : { biaya: 0, omz: 0 };
+            mpB = mpSum.biaya || 0; mpO = mpSum.omz || 0;
+          } else {
+            var sMap = storeMpMapForMonth(moObj.key, selStores, true);
+            Object.keys(sMap).forEach(function (dk) {
+              if (+dk <= upToDay) { mpB += sMap[dk].biaya; mpO += sMap[dk].omz; }
+            });
+          }
+          var tMap = tpByDayMap(tpRecs, moObj.key, selIds);
+          var tSum = 0, tCnt = 0;
+          Object.keys(tMap).forEach(function (dk) {
+            if (+dk <= upToDay) { tSum += tMap[dk][trafKey] || 0; tCnt++; }
+          });
+          return {
+            biaya: (akSum.biaya || 0) + mpB + (crmSum.biaya || 0),
+            omz: (akSum.omz || 0) + mpO + (crmSum.omz || 0),
+            trafik: tSum,
+            hasTrafik: tCnt > 0
+          };
+        };
+
         var chron = months.slice().reverse();
         chron.forEach(function (mo, ix) {
           var akM = monthByKey('ak', mo.key), crmM = monthByKey('crm', mo.key), mpM = monthByKey('mp', mo.key);
           var akS = akM ? summary('ak', akM, varKey) : { biaya: 0, omz: 0 };
           var crmS = crmM ? summary('crm', crmM, varKey) : { biaya: 0, omz: 0 };
-          var mpBiaya = 0, mpOmz = 0;
+          var mpBiaya = 0, mpOmz = 0, storeMaxDay = 0;
           if (!isSingleStore) {
             var ch = selStores._channel || 'total';
             var mpS = mpM ? summary('mp', mpM, ch) : { biaya: 0, omz: 0 };
             mpBiaya = mpS.biaya || 0; mpOmz = mpS.omz || 0;
           } else {
             var mMap = storeMpMapForMonth(mo.key, selStores, true);
-            Object.keys(mMap).forEach(function (dk) { mpBiaya += mMap[dk].biaya; mpOmz += mMap[dk].omz; });
+            Object.keys(mMap).forEach(function (dk) {
+              if (+dk > storeMaxDay) storeMaxDay = +dk;
+              mpBiaya += mMap[dk].biaya; mpOmz += mMap[dk].omz;
+            });
           }
           var tpMap = tpByDayMap(tpRecs, mo.key, selIds);
           var tpKeys = Object.keys(tpMap), trafTot = 0;
           tpKeys.forEach(function (dk) { trafTot += tpMap[dk][trafKey] || 0; });
+
+          var lims = [];
+          if (akM && akM.lastDay > 0) lims.push(akM.lastDay);
+          if (crmM && crmM.lastDay > 0) lims.push(crmM.lastDay);
+          if (!isSingleStore && mpM && mpM.lastDay > 0) lims.push(mpM.lastDay);
+          if (isSingleStore && storeMaxDay > 0) lims.push(storeMaxDay);
+          var curLast = lims.length ? Math.min(mo.daysInMonth, Math.max.apply(null, lims)) : mo.daysInMonth;
+          var complete = curLast >= mo.daysInMonth;
+
+          var prevMo = chron[ix - 1];
+          var gBiaya = null, gOmz = null, gTrafik = null, cmpNote = null;
+          if (prevMo && midx(mo) - midx(prevMo) === 1) {
+            var limitCur = complete ? mo.daysInMonth : curLast;
+            var limitPrev = complete ? prevMo.daysInMonth : Math.min(curLast, prevMo.daysInMonth);
+            var curCmp = monthTotalsUpTo(mo, limitCur);
+            var prevCmp = monthTotalsUpTo(prevMo, limitPrev);
+            gBiaya = growthOf(curCmp.biaya, prevCmp.biaya);
+            gOmz = growthOf(curCmp.omz, prevCmp.omz);
+            gTrafik = (curCmp.hasTrafik && prevCmp.hasTrafik) ? growthOf(curCmp.trafik, prevCmp.trafik) : null;
+            cmpNote = complete ? null : ('tgl 1–' + limitCur);
+          }
+
           periods.push({
             idx: ix + 1,
             xLabel: shortMonth(mo) + (chron.length > 6 ? '' : ' ' + String(mo.year).slice(2)),
@@ -274,7 +330,8 @@
             mpBiaya: mpBiaya, mpOmz: mpOmz,
             crmBiaya: crmS.biaya || 0, crmOmz: crmS.omz || 0,
             trafik: trafTot,
-            hasTrafik: tpKeys.length > 0
+            hasTrafik: tpKeys.length > 0,
+            gBiaya: gBiaya, gOmz: gOmz, gTrafik: gTrafik, cmpNote: cmpNote
           });
         });
         r.sub.textContent = 'Perbandingan antar bulan • ' + storeTitle + ' • ' + trafName + ' • ' + varTxt;
@@ -346,19 +403,20 @@
       var xLabels = isDaily ? null : periods.map(function (p) { return p.xLabel; });
       var maxTraf = Math.max.apply(null, periods.map(function (p) { return p.hasTrafik ? p.trafik : 0; }).concat([10]));
 
-      var maxBiaya = Math.max.apply(null, periods.map(function (p) { return Math.max(p.akBiaya, p.mpBiaya, p.crmBiaya); }).concat([10000]));
+      var shareTxt = function (v, tot) { return tot > 0 ? ' (' + pct(v / tot) + ')' : ''; };
+      var maxBiaya = Math.max.apply(null, periods.map(function (p) { return p.akBiaya + p.mpBiaya + p.crmBiaya; }).concat([10000]));
       var bBars = [
         { key: 'ak', color: 'var(--c-ak)', label: 'Biaya Akuisisi' },
         { key: 'mp', color: 'var(--c-mp)', label: 'Biaya ' + mpName },
         { key: 'crm', color: 'var(--c-crm)', label: 'Biaya CRM' }
       ];
-      r.sBiaya.textContent = 'Batang berkelompok: belanja Akuisisi (Meta), ' + mpName + ', dan CRM (sumbu kiri Rp) + garis ' + trafName + ' (sumbu kanan).';
+      r.sBiaya.textContent = 'Batang bertumpuk: belanja Akuisisi (Meta), ' + mpName + ', dan CRM (sumbu kiri Rp) + garis ' + trafName + ' (sumbu kanan).';
       legend(r.lgBiaya, bBars.concat([{ color: 'var(--c-cac)', label: trafName }]));
       var drawBiaya = function () {
         comboChart(r.chBiaya, {
-          n: periods.length, maxLeft: maxBiaya, maxRight: maxTraf, height: 270,
+          n: periods.length, maxLeft: maxBiaya, maxRight: maxTraf, height: 270, stacked: true,
           fmtLeft: tickShort, fmtRight: fmtTrafTick, xLabels: xLabels,
-          aria: 'Clustered column biaya kanal dan line chart trafik',
+          aria: 'Stacked column biaya kanal dan line chart trafik',
           bars: bBars,
           barVal: function (d, bi) {
             var p = periods[d - 1]; if (!p) return 0;
@@ -371,36 +429,42 @@
           tip: function (d) {
             var p = periods[d - 1];
             var tb = p.akBiaya + p.mpBiaya + p.crmBiaya;
+            var foot = [
+              { label: 'Total biaya', value: rpFull(tb) },
+              { label: 'Biaya Acq / 1.000 Trafik', value: p.hasTrafik && p.trafik > 0 ? rpFull((p.akBiaya / p.trafik) * 1000) : '–' }
+            ];
+            if (!isDaily) {
+              var note = p.cmpNote ? ' (' + p.cmpNote + ')' : '';
+              foot.push({ label: 'Growth Biaya vs bln lalu' + note, value: growthText(p.gBiaya) });
+              foot.push({ label: 'Growth Trafik vs bln lalu' + note, value: growthText(p.gTrafik) });
+            }
             return {
               title: p.title,
               rows: [
-                { color: 'var(--c-ak)', label: 'Biaya Akuisisi', value: rpFull(p.akBiaya) },
-                { color: 'var(--c-mp)', label: 'Biaya ' + mpName, value: rpFull(p.mpBiaya) },
-                { color: 'var(--c-crm)', label: 'Biaya CRM', value: rpFull(p.crmBiaya) },
+                { color: 'var(--c-ak)', label: 'Biaya Akuisisi', value: rpFull(p.akBiaya) + shareTxt(p.akBiaya, tb) },
+                { color: 'var(--c-mp)', label: 'Biaya ' + mpName, value: rpFull(p.mpBiaya) + shareTxt(p.mpBiaya, tb) },
+                { color: 'var(--c-crm)', label: 'Biaya CRM', value: rpFull(p.crmBiaya) + shareTxt(p.crmBiaya, tb) },
                 { color: 'var(--c-cac)', label: trafName, value: p.hasTrafik ? f0(p.trafik) : 'Belum ada data' }
               ],
-              foot: [
-                { label: 'Total biaya', value: rpFull(tb) },
-                { label: 'Porsi Biaya Acq', value: tb > 0 ? pct(p.akBiaya / tb) : '–' }
-              ]
+              foot: foot
             };
           }
         });
       };
 
-      var maxOmz = Math.max.apply(null, periods.map(function (p) { return Math.max(p.akOmz, p.mpOmz, p.crmOmz); }).concat([10000]));
+      var maxOmz = Math.max.apply(null, periods.map(function (p) { return p.akOmz + p.mpOmz + p.crmOmz; }).concat([10000]));
       var oBars = [
         { key: 'ak', color: 'var(--c-ak)', label: 'Omzet Akuisisi' },
         { key: 'mp', color: 'var(--c-mp)', label: 'Omzet ' + mpName },
         { key: 'crm', color: 'var(--c-crm)', label: 'Omzet CRM' }
       ];
-      r.sOmzet.textContent = 'Batang berkelompok: omzet Akuisisi, ' + mpName + ', dan CRM (sumbu kiri Rp) + garis ' + trafName + ' (sumbu kanan).';
+      r.sOmzet.textContent = 'Batang bertumpuk: omzet Akuisisi, ' + mpName + ', dan CRM (sumbu kiri Rp) + garis ' + trafName + ' (sumbu kanan).';
       legend(r.lgOmzet, oBars.concat([{ color: 'var(--c-cac)', label: trafName }]));
       var drawOmzet = function () {
         comboChart(r.chOmzet, {
-          n: periods.length, maxLeft: maxOmz, maxRight: maxTraf, height: 270,
+          n: periods.length, maxLeft: maxOmz, maxRight: maxTraf, height: 270, stacked: true,
           fmtLeft: tickShort, fmtRight: fmtTrafTick, xLabels: xLabels,
-          aria: 'Clustered column omzet kanal dan line chart trafik',
+          aria: 'Stacked column omzet kanal dan line chart trafik',
           bars: oBars,
           barVal: function (d, bi) {
             var p = periods[d - 1]; if (!p) return 0;
@@ -413,18 +477,24 @@
           tip: function (d) {
             var p = periods[d - 1];
             var to = p.akOmz + p.mpOmz + p.crmOmz;
+            var foot = [
+              { label: 'Total omzet', value: rpFull(to) },
+              { label: 'Omzet ' + mpName + ' / Trafik', value: p.hasTrafik && p.trafik > 0 ? rpFull(p.mpOmz / p.trafik) : '–' }
+            ];
+            if (!isDaily) {
+              var note = p.cmpNote ? ' (' + p.cmpNote + ')' : '';
+              foot.push({ label: 'Growth Omzet vs bln lalu' + note, value: growthText(p.gOmz) });
+              foot.push({ label: 'Growth Trafik vs bln lalu' + note, value: growthText(p.gTrafik) });
+            }
             return {
               title: p.title,
               rows: [
-                { color: 'var(--c-ak)', label: 'Omzet Akuisisi', value: rpFull(p.akOmz) },
-                { color: 'var(--c-mp)', label: 'Omzet ' + mpName, value: rpFull(p.mpOmz) },
-                { color: 'var(--c-crm)', label: 'Omzet CRM', value: rpFull(p.crmOmz) },
+                { color: 'var(--c-ak)', label: 'Omzet Akuisisi', value: rpFull(p.akOmz) + shareTxt(p.akOmz, to) },
+                { color: 'var(--c-mp)', label: 'Omzet ' + mpName, value: rpFull(p.mpOmz) + shareTxt(p.mpOmz, to) },
+                { color: 'var(--c-crm)', label: 'Omzet CRM', value: rpFull(p.crmOmz) + shareTxt(p.crmOmz, to) },
                 { color: 'var(--c-cac)', label: trafName, value: p.hasTrafik ? f0(p.trafik) : 'Belum ada data' }
               ],
-              foot: [
-                { label: 'Total omzet', value: rpFull(to) },
-                { label: 'Omzet ' + mpName + ' / Trafik', value: p.hasTrafik && p.trafik > 0 ? rpFull(p.mpOmz / p.trafik) : '–' }
-              ]
+              foot: foot
             };
           }
         });
@@ -434,46 +504,61 @@
       if (!r.content.hidden && !pg.el.hidden) pg.draw();
 
       /* tabel rincian */
-      r.sTable.textContent = (isDaily ? mCur.label + ' — data harian' : 'Ringkasan antar bulan') + ' dalam Rupiah penuh. Klik urutan di filter atas untuk ganti harian/bulanan.';
+      r.sTable.textContent = (isDaily ? mCur.label + ' — data harian' : 'Ringkasan antar bulan (growth membandingkan rentang tanggal yang sama bila bulan belum penuh)') + ' dalam Rupiah penuh. Klik urutan di filter atas untuk ganti harian/bulanan.';
       var rp = function (v) { return (v < 0 ? '−' : '') + f0(Math.abs(Math.round(v))); };
-      var tbRows = isDaily ? periods.slice().reverse() : periods.slice().reverse();
-      var thead = h('thead', null, h('tr', null, [
+      var shareTd = function (v, tot) {
+        return h('td', null, rp(v), tot > 0 ? h('small', { text: pct(v / tot) }) : null);
+      };
+      var tbRows = periods.slice().reverse();
+      var heads = [
         isDaily ? 'Tgl' : 'Bulan',
         'Biaya Acq', 'Biaya ' + mpName, 'Biaya CRM', 'Total Biaya',
         'Omzet Acq', 'Omzet ' + mpName, 'Omzet CRM', 'Total Omzet',
         trafName, 'Omzet ' + mpName + '/Trafik'
-      ].map(function (t) { return h('th', { text: t }); })));
+      ];
+      if (!isDaily) heads.push('Growth Biaya', 'Growth Omzet', 'Growth Trafik');
+      var thead = h('thead', null, h('tr', null, heads.map(function (t) { return h('th', { text: t }); })));
       var tbody = h('tbody', null, tbRows.map(function (p) {
         var bSum = p.akBiaya + p.mpBiaya + p.crmBiaya;
         var oSum = p.akOmz + p.mpOmz + p.crmOmz;
         var rpv = p.hasTrafik && p.trafik > 0 ? p.mpOmz / p.trafik : null;
-        return h('tr', null,
+        var rowCells = [
           h('td', { text: isDaily ? p.xLabel : p.title }),
-          h('td', { text: rp(p.akBiaya) }),
-          h('td', { text: rp(p.mpBiaya) }),
-          h('td', { text: rp(p.crmBiaya) }),
+          shareTd(p.akBiaya, bSum),
+          shareTd(p.mpBiaya, bSum),
+          shareTd(p.crmBiaya, bSum),
           h('td', { text: rp(bSum) }),
-          h('td', { text: rp(p.akOmz) }),
-          h('td', { text: rp(p.mpOmz) }),
-          h('td', { text: rp(p.crmOmz) }),
+          shareTd(p.akOmz, oSum),
+          shareTd(p.mpOmz, oSum),
+          shareTd(p.crmOmz, oSum),
           h('td', { text: rp(oSum) }),
           h('td', { text: p.hasTrafik ? f0(p.trafik) : '–', class: p.hasTrafik ? null : 'muted' }),
           h('td', { text: rpv != null ? rpFull(rpv) : '–', class: rpv != null ? null : 'muted' })
-        );
+        ];
+        if (!isDaily) {
+          rowCells.push(
+            growthTd(p.gBiaya, false, p.cmpNote),
+            growthTd(p.gOmz, true, p.cmpNote),
+            growthTd(p.gTrafik, true, p.cmpNote)
+          );
+        }
+        return h('tr', null, rowCells);
       }));
-      var tfoot = h('tfoot', null, h('tr', null,
+      var footCells = [
         h('td', { text: 'Total' }),
-        h('td', { text: rp(totAkB) }),
-        h('td', { text: rp(totMpB) }),
-        h('td', { text: rp(totCrB) }),
+        shareTd(totAkB, totB),
+        shareTd(totMpB, totB),
+        shareTd(totCrB, totB),
         h('td', { text: rp(totB) }),
-        h('td', { text: rp(totAkO) }),
-        h('td', { text: rp(totMpO) }),
-        h('td', { text: rp(totCrO) }),
+        shareTd(totAkO, totO),
+        shareTd(totMpO, totO),
+        shareTd(totCrO, totO),
         h('td', { text: rp(totO) }),
         h('td', { text: covCount > 0 ? f0(totTraf) : '–' }),
         h('td', { text: totTraf > 0 ? rpFull(totMpO / totTraf) : '–' })
-      ));
+      ];
+      if (!isDaily) footCells.push(h('td', { text: '–' }), h('td', { text: '–' }), h('td', { text: '–' }));
+      var tfoot = h('tfoot', null, h('tr', null, footCells));
       clear(r.tTable).appendChild(h('table', { class: 'wide' }, thead, tbody, tfoot));
     };
 

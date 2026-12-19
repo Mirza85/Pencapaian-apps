@@ -200,22 +200,47 @@
 
     var wash = s('rect', { class: 'wash', y: m.t, width: band, height: ih, display: 'none' }, root);
     var B = cfg.bars.length;
-    var slotW = Math.min(band * 0.84, 54);
-    var gap = slotW > 18 ? 2 : 1;
-    var bw = Math.max(2, (slotW - gap * (B - 1)) / B);
-    var groupW = bw * B + gap * (B - 1);
+    if (cfg.stacked) {
+      var barW = Math.min(28, Math.max(3, band * 0.68));
+      for (var d = 1; d <= cfg.n; d++) {
+        var x = m.l + (d - 1) * band + (band - barW) / 2;
+        var yBase = m.t + ih, drawn = [];
+        for (var bi = 0; bi < B; bi++) {
+          var v = Math.max(cfg.barVal(d, bi) || 0, 0);
+          if (!(v > 0)) continue;
+          var hgt = (v / scL.top) * ih;
+          drawn.push({ color: cfg.bars[bi].color, top: yBase - hgt, h: hgt });
+          yBase -= hgt;
+        }
+        drawn.forEach(function (sg, idx) {
+          var gap = idx > 0 ? 2 : 0;
+          var hh = sg.h - gap;
+          if (hh < 0.75) return;
+          var isTop = idx === drawn.length - 1;
+          var el = s(isTop ? 'path' : 'rect', isTop
+            ? { d: roundedTop(x, sg.top, barW, hh, Math.min(4, barW / 2)) }
+            : { x: x, y: sg.top, width: barW, height: hh }, root);
+          el.style.fill = sg.color;
+        });
+      }
+    } else {
+      var slotW = Math.min(band * 0.84, 54);
+      var gap = slotW > 18 ? 2 : 1;
+      var bw = Math.max(2, (slotW - gap * (B - 1)) / B);
+      var groupW = bw * B + gap * (B - 1);
 
-    for (var d = 1; d <= cfg.n; d++) {
-      var startX = m.l + (d - 1) * band + (band - groupW) / 2;
-      for (var bi = 0; bi < B; bi++) {
-        var val = Math.max(cfg.barVal(d, bi) || 0, 0);
-        if (!(val > 0)) continue;
-        var bh = (val / scL.top) * ih;
-        if (bh < 0.75) continue;
-        var bx = startX + bi * (bw + gap);
-        var by = m.t + ih - bh;
-        var col = s('path', { d: roundedTop(bx, by, bw, bh, Math.min(3, bw / 2)) }, root);
-        col.style.fill = cfg.bars[bi].color;
+      for (var d = 1; d <= cfg.n; d++) {
+        var startX = m.l + (d - 1) * band + (band - groupW) / 2;
+        for (var bi = 0; bi < B; bi++) {
+          var val = Math.max(cfg.barVal(d, bi) || 0, 0);
+          if (!(val > 0)) continue;
+          var bh = (val / scL.top) * ih;
+          if (bh < 0.75) continue;
+          var bx = startX + bi * (bw + gap);
+          var by = m.t + ih - bh;
+          var col = s('path', { d: roundedTop(bx, by, bw, bh, Math.min(3, bw / 2)) }, root);
+          col.style.fill = cfg.bars[bi].color;
+        }
       }
     }
 
