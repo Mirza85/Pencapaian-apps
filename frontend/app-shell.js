@@ -304,10 +304,10 @@
         ));
 
         // 2. Permintaan Login Google yang Menunggu Persetujuan
-        if (pending.length) {
-          admBody.appendChild(h('section', { class: 'panel', style: 'padding:14px 16px' },
-            h('div', { class: 'p-head', style: 'margin-bottom:8px' }, h('h2', { text: 'Permintaan Login Google Menunggu (' + pending.length + ')' })),
-            h('div', { class: 'stack' }, pending.map(function (p) {
+        admBody.appendChild(h('section', { class: 'panel', style: 'padding:14px 16px' },
+          h('div', { class: 'p-head', style: 'margin-bottom:8px' }, h('h2', { text: 'Permintaan Login Google Menunggu Approval (' + pending.length + ')' })),
+          pending.length
+            ? h('div', { class: 'stack' }, pending.map(function (p) {
               return h('div', { class: 'sp-shop-row' },
                 h('div', { class: 'sp-shop-meta' }, h('b', { text: p.displayName || p.email }), h('small', { text: p.email + ' • Minta akses' })),
                 h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
@@ -317,15 +317,15 @@
                 )
               );
             }))
-          ));
-        }
+            : h('p', { class: 'p-sub', style: 'margin:0', text: 'Belum ada permintaan login Google yang menunggu persetujuan.' })
+        ));
 
         // 3. CRUD Akun Pengguna (Tambah / Edit / Nonaktif / Hapus) + Sinkron Spreadsheet
         var editingUserId = null;
-        var inNewUser = h('input', { type: 'text', class: 'inp', placeholder: 'Username (mis: budi)' });
-        var inNewEmail = h('input', { type: 'email', class: 'inp', placeholder: 'Email Google (opsional)' });
-        var inNewName = h('input', { type: 'text', class: 'inp', placeholder: 'Nama tampilan (mis: Budi Santoso)' });
-        var inNewPass = h('input', { type: 'password', class: 'inp', placeholder: 'Password (wajib jika tanpa Google)' });
+        var inNewUser = h('input', { type: 'text', class: 'inp', autocomplete: 'off', placeholder: 'Username (mis: budi)' });
+        var inNewEmail = h('input', { type: 'email', class: 'inp', autocomplete: 'off', placeholder: 'Email Google (opsional)' });
+        var inNewName = h('input', { type: 'text', class: 'inp', autocomplete: 'off', placeholder: 'Nama tampilan (mis: Budi Santoso)' });
+        var inNewPass = h('input', { type: 'password', class: 'inp', autocomplete: 'new-password', placeholder: 'Password (wajib jika tanpa Google)' });
         var inNewRole = h('select', { class: 'sel' }, h('option', { value: 'member', text: 'Member (Read-Only Dashboard & SKU)' }), h('option', { value: 'admin', text: 'Admin (Akses Penuh & Koneksi)' }));
         var inNewActive = h('select', { class: 'sel' }, h('option', { value: 'true', text: 'Aktif' }), h('option', { value: 'false', text: 'Nonaktif (Blokir Login)' }));
         var usrMsg = h('span', { class: 'p-sub', text: typeof initialMsg === 'string' ? initialMsg : (usrRes.restoredFromSheet ? 'Akun dipulihkan otomatis dari tab "Manajemen Akun" Spreadsheet.' : '') });
