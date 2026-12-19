@@ -35,8 +35,8 @@ const PRESENCE_WRITE_INTERVAL_MS = 150 * 1000;
 const DEFAULT_ADMIN_EMAIL = 'mirzaaliarsyad85@gmail.com';
 
 const DEFAULT_PARTNER_ID = '1259660';
-const DEFAULT_ADMIN_USER = 'admin';
-const DEFAULT_ADMIN_PASS = 'ZymunoEthos2026!';
+const DEFAULT_ADMIN_USER = 'duke';
+const DEFAULT_ADMIN_PASS = 'admin';
 const REVIEWER_USER = 'shopee_reviewer';
 const REVIEWER_PASS = 'ShopeeReview#2026';
 
