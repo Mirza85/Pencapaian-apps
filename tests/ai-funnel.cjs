@@ -57,3 +57,13 @@ test('constant visitors and short ranges do not report a correlation',()=>{
   assert.equal(brief().trafik.rasioKeranjang,null);
   assert.throws(()=>brief({start:'2026-01-01'}));
 });
+test('marketing activities overlapping window [start-7d, end] are included in brief',()=>{
+  const {Z}=fixture();
+  Z.DATA.aktivitas=[
+    {id:'ACT-1',startDate:'2026-12-10',endDate:'2026-12-12',division:'Marketplace',marketplace:'Shopee',store:'Zymuno.id',variant:'Semua Varian',activityType:'Nonaktifkan Promo XTRA',beforeState:'Aktif',afterState:'Nonaktif',goal:'Margin',notes:'Catatan'},
+    {id:'ACT-2',startDate:'2026-11-01',endDate:'2026-11-02',division:'Akuisisi',marketplace:'Meta Ads',store:'Semua Toko',variant:'Semua Varian',activityType:'Scale down budget Meta',beforeState:'80jt',afterState:'60jt',goal:'Efisiensi',notes:''}
+  ];
+  const r=Z.funnelBrief({mode:'entry',start:'2026-12-14',end:'2026-12-20',today:'2026-12-21'}).report;
+  assert.equal(r.aktivitasMarketing.jumlah,1);
+  assert.equal(r.aktivitasMarketing.baris[0][0],'ACT-1');
+});

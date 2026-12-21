@@ -27,6 +27,7 @@ const KV_KEYS = {
   AUTH_GOOGLE_CFG: 'auth:google_config',
   AUTH_PRESENCE: 'auth:presence',
   SKU_INDEX: 'shopee:sku:index',
+  MARKETING_ACTIVITIES: 'marketing:activities',
 };
 
 const PRESENCE_TTL_MS = 5 * 60 * 1000;
@@ -463,9 +464,11 @@ async function handleGemini(request,env) {
   const knowledge='https://docs.google.com/spreadsheets/d/14aOoOdW7Ut8jUmWyglC3Mt9wwm7NpWNz-kE6xsOsB_Y';
   if(b.action==='center'){
     const index=await getArchiveIndex(env);
+    const actStore=await readMarketingActivityStore(env);
     const p=await desk.run(user,[],{action:'status'});
     return jsonRes({ok:true,knowledge,shops,admin:user.admin,personal:p.me.connected,workspace:user.admin&&p.workspace,
-      updated:Object.fromEntries(['orders','ads','returns'].map(k=>[k,index.lastSyncByFn?.[k]||null]))});
+      updated:{...Object.fromEntries(['orders','ads','returns'].map(k=>[k,index.lastSyncByFn?.[k]||null])),
+        activities:actStore.updatedAt||null}});
   }
   if(b.action==='remove'||b.action==='clear'){
     const result=await desk.run(user,[],b);
@@ -533,8 +536,24 @@ async function handleGemini(request,env) {
       campaigns.push(...[...totals.values()].filter(x=>x.biaya>0).sort((a,b)=>b.biaya-a.biaya).slice(0,5));
     }
     if(!daily.length)return error('Tidak ada arsip untuk periode ini. Coba tanggal lain.');
-    return jsonRes({ok:true,report:{today,mulai:b.start,sampai:b.end,toko:selected.map(x=>x.name),
-      harian:daily.sort((a,b)=>a.date.localeCompare(b.date)),limaKampanyeBiayaTerbesarPerToko:campaigns}});
+    const actStore=await readMarketingActivityStore(env);
+    const winStart=new Date(Date.parse(b.start)-7*86400000).toISOString().slice(0,10);
+    const selectedNames=new Set(selected.map(x=>normalizeShopLabel(x.name)));
+    const acts=(actStore.items||[]).filter(a=>{
+      const sd=String(a.startDate||''), ed=String(a.endDate||sd);
+      if(!sd||ed<winStart||sd>b.end)return false;
+      if(b.shop==='all'||!a.store||/semua/i.test(a.store))return true;
+      const norm=normalizeShopLabel(a.store);
+      return selectedNames.has(norm)||[...selectedNames].some(n=>n.includes(norm)||norm.includes(n));
+    }).slice(0,30).map(a=>({
+      id:a.id, mulai:a.startDate, selesai:a.endDate, divisi:a.division, marketplace:a.marketplace,
+      toko:a.store, varian:a.variant, jenis:a.activityType, sebelum:a.beforeState,
+      sesudah:a.afterState, tujuan:a.goal, catatan:a.notes
+    }));
+    const reportPayload={today,mulai:b.start,sampai:b.end,toko:selected.map(x=>x.name),
+      harian:daily.sort((a,b)=>a.date.localeCompare(b.date)),limaKampanyeBiayaTerbesarPerToko:campaigns};
+    if(acts.length) reportPayload.aktivitasMarketing=acts;
+    return jsonRes({ok:true,report:reportPayload});
   }
   return jsonRes({ok:false,error:'Gunakan AI Center dan Gemini pribadi. Muat ulang halaman.'},410);
 }
@@ -1311,7 +1330,174 @@ async function handleApi(request, url, env) {
     });
   }
 
+  /* ---------- Marketing Activity Timeline Routes ---------- */
+  if (path === '/api/marketing/activities') {
+    if (request.method === 'GET') {
+      if (session.role === 'reviewer') {
+        const demo = buildDemoMarketingActivities();
+        return jsonRes({ ok: true, isDemo: true, items: demo, updatedAt: '2026-12-20T09:00:00Z' });
+      }
+      const store = await readMarketingActivityStore(env);
+      return jsonRes({ ok: true, isDemo: false, items: store.items, updatedAt: store.updatedAt || '' });
+    }
+    if (session.role !== 'admin') {
+      return jsonRes({ ok: false, error: 'Hanya Admin yang dapat menambah, mengubah, atau menghapus aktivitas marketing.' }, 403);
+    }
+    if (request.method === 'POST') {
+      let body = {};
+      try { body = await request.json(); } catch { return jsonRes({ ok: false, error: 'Payload aktivitas tidak valid.' }, 400); }
+      const store = await readMarketingActivityStore(env);
+      if (body.action === 'sync_sheet') {
+        const sheetSync = await mirrorMarketingActivitiesToSheet(env, store.items);
+        return jsonRes({ ok: true, items: store.items, updatedAt: store.updatedAt, sheetSync });
+      }
+      const existing = body.id ? store.items.find((x) => String(x.id) === String(body.id)) : null;
+      const item = normalizeMarketingActivity(body, session, existing);
+      if (item.error) return jsonRes({ ok: false, error: item.error }, 400);
+      const nextItems = store.items.filter((x) => String(x.id) !== String(item.id));
+      nextItems.push(item);
+      nextItems.sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || '')) || String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+      const nextStore = { items: nextItems.slice(0, 1000), updatedAt: new Date().toISOString() };
+      await kvPutJson(env, KV_KEYS.MARKETING_ACTIVITIES, nextStore);
+      const sheetSync = await mirrorMarketingActivitiesToSheet(env, nextStore.items);
+      return jsonRes({ ok: true, item, items: nextStore.items, updatedAt: nextStore.updatedAt, sheetSync });
+    }
+    if (request.method === 'DELETE') {
+      const id = String(url.searchParams.get('id') || '').trim();
+      if (!id) return jsonRes({ ok: false, error: 'ID aktivitas wajib diisi.' }, 400);
+      const store = await readMarketingActivityStore(env);
+      const nextItems = store.items.filter((x) => String(x.id) !== id);
+      if (nextItems.length === store.items.length) {
+        return jsonRes({ ok: false, error: 'Aktivitas tidak ditemukan.' }, 404);
+      }
+      const nextStore = { items: nextItems, updatedAt: new Date().toISOString() };
+      await kvPutJson(env, KV_KEYS.MARKETING_ACTIVITIES, nextStore);
+      const sheetSync = await mirrorMarketingActivitiesToSheet(env, nextStore.items);
+      return jsonRes({ ok: true, removed: id, items: nextStore.items, updatedAt: nextStore.updatedAt, sheetSync });
+    }
+  }
+
   return jsonRes({ ok: false, error: `Endpoint tidak ditemukan: ${path}` }, 404);
+}
+
+function normalizeShopLabel(s) {
+  return String(s || '')
+    .replace(/[\u200e\u200f\u200b-\u200d\ufeff]/g, '')
+    .replace(/official store/gi, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+async function readMarketingActivityStore(env) {
+  const raw = await kvGetJson(env, KV_KEYS.MARKETING_ACTIVITIES, { items: [], updatedAt: '' });
+  const items = Array.isArray(raw && raw.items) ? raw.items : [];
+  items.sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || '')) || String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+  return { items, updatedAt: String((raw && raw.updatedAt) || '') };
+}
+
+function normalizeMarketingActivity(raw, session, existing) {
+  const clean = (v, max = 300) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
+  const startDate = clean(raw.startDate, 10);
+  const endDate = clean(raw.endDate || startDate, 10);
+  const validIso = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(Date.parse(d)) && new Date(d).toISOString().startsWith(d);
+  if (!validIso(startDate)) return { error: 'Tanggal mulai harus valid (YYYY-MM-DD).' };
+  if (!validIso(endDate) || endDate < startDate) return { error: 'Tanggal selesai harus sama atau setelah tanggal mulai.' };
+  const activityType = clean(raw.activityType, 120);
+  if (!activityType) return { error: 'Jenis aktivitas wajib dipilih atau diisi.' };
+  const division = clean(raw.division || 'Semua Divisi', 60);
+  const marketplace = clean(raw.marketplace || 'Semua', 60);
+  const store = clean(raw.store || 'Semua Toko', 100);
+  const variant = clean(raw.variant || 'Semua Varian', 80);
+  const beforeState = clean(raw.beforeState, 240);
+  const afterState = clean(raw.afterState, 240);
+  const goal = clean(raw.goal, 240);
+  const notes = clean(raw.notes, 600);
+  const nowIso = new Date().toISOString();
+  const id = existing && existing.id
+    ? String(existing.id)
+    : (clean(raw.id, 60) || ('ACT-' + startDate.replace(/-/g, '') + '-' + crypto.randomUUID().slice(0, 6).toUpperCase()));
+  const createdBy = (existing && existing.createdBy)
+    ? String(existing.createdBy)
+    : clean((session && (session.displayName || session.username || session.email)) || 'Admin', 80);
+  return {
+    id,
+    startDate,
+    endDate,
+    division,
+    marketplace,
+    store,
+    variant,
+    activityType,
+    beforeState,
+    afterState,
+    goal,
+    notes,
+    createdBy,
+    timestamp: nowIso,
+  };
+}
+
+async function mirrorMarketingActivitiesToSheet(env, items) {
+  if (!env.SHOPEE_SHEET_URL) return { ok: false, skipped: true };
+  try {
+    const url = new URL(env.SHOPEE_SHEET_URL);
+    if (url.protocol !== 'https:' || url.hostname !== 'script.google.com' || !/^\/macros\/s\/[^/]+\/exec$/.test(url.pathname)) {
+      return { ok: false, error: 'URL Apps Script tidak valid.' };
+    }
+    const resp = await fetch(url.href, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      signal: AbortSignal.timeout(25000),
+      body: JSON.stringify({
+        action: 'syncMarketingActivities',
+        apiKey: env.SHOPEE_SHEET_KEY || '',
+        payload: { activities: Array.isArray(items) ? items : [] },
+      }),
+    });
+    if (!resp.ok) return { ok: false, error: 'HTTP ' + resp.status };
+    const body = await resp.json().catch(() => null);
+    if (!body || !body.ok) return { ok: false, error: (body && body.error) || 'Gagal menulis sheet Aktivitas.' };
+    return { ok: true, synced: Number(body.synced || 0), sheetName: body.sheetName || 'Aktivitas Marketing' };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+function buildDemoMarketingActivities() {
+  return [
+    {
+      id: 'ACT-DEMO-01',
+      startDate: '2026-12-14',
+      endDate: '2026-12-20',
+      division: 'Marketplace',
+      marketplace: 'Shopee',
+      store: 'Zymuno.id',
+      variant: 'Semua Varian',
+      activityType: 'Nonaktifkan Promo XTRA',
+      beforeState: 'Promo XTRA aktif (potongan voucher toko + cashback ekstra)',
+      afterState: 'Promo XTRA dinonaktifkan untuk evaluasi margin & biaya platform',
+      goal: 'Mengukur dampak net margin vs volume trafik/closing marketplace',
+      notes: 'Simulasi data Sandbox demo untuk uji timeline aktivitas.',
+      createdBy: 'Tim Zymuno',
+      timestamp: '2026-12-14T08:15:00Z',
+    },
+    {
+      id: 'ACT-DEMO-02',
+      startDate: '2026-12-12',
+      endDate: '2026-12-12',
+      division: 'Semua Divisi',
+      marketplace: 'Semua',
+      store: 'Semua Toko',
+      variant: 'Semua Varian',
+      activityType: 'Campaign tanggal kembar',
+      beforeState: 'Budget normal harian Meta & Marketplace',
+      afterState: 'Campaign 12.12 aktif dengan voucher jam puncak',
+      goal: 'Mendorong volume closing pada puncak trafik 12.12',
+      notes: 'Simulasi data Sandbox demo.',
+      createdBy: 'Tim Zymuno',
+      timestamp: '2026-12-12T01:00:00Z',
+    },
+  ];
 }
 
 /* ------------------------------------------------------------------ */

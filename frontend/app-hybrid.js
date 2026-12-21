@@ -1190,6 +1190,54 @@
       sheetResult,
     };
   }
+  async function getMarketingActivities() {
+    const res = await apiJson('/api/marketing/activities', { method: 'GET' });
+    if (res && res.ok && !res.isDemo && window.ZymunoApp && window.ZymunoApp.DATA) {
+      window.ZymunoApp.DATA.aktivitas = res.items || [];
+    }
+    return res;
+  }
+  async function mirrorActivitiesViaAppsScript(items) {
+    if (!isAdminRole() || !getConfig().appsScriptUrl) return null;
+    try {
+      const shRes = await apiPost('syncMarketingActivities', { activities: items || [] });
+      return shRes && shRes.ok ? shRes : { ok: false, error: (shRes && shRes.error) || 'Gagal tulis sheet.' };
+    } catch (e) {
+      return { ok: false, error: e && e.message ? e.message : String(e) };
+    }
+  }
+  async function saveMarketingActivity(activity) {
+    const res = await apiJson('/api/marketing/activities', {
+      method: 'POST',
+      body: JSON.stringify(activity || {}),
+    });
+    if ((!res.sheetSync || !res.sheetSync.ok) && isAdminRole() && getConfig().appsScriptUrl) {
+      const fallback = await mirrorActivitiesViaAppsScript(res.items || []);
+      if (fallback) res.sheetSync = fallback;
+    }
+    return res;
+  }
+  async function deleteMarketingActivity(id) {
+    const res = await apiJson('/api/marketing/activities?id=' + encodeURIComponent(id), {
+      method: 'DELETE',
+    });
+    if ((!res.sheetSync || !res.sheetSync.ok) && isAdminRole() && getConfig().appsScriptUrl) {
+      const fallback = await mirrorActivitiesViaAppsScript(res.items || []);
+      if (fallback) res.sheetSync = fallback;
+    }
+    return res;
+  }
+  async function syncMarketingActivitiesToSheet() {
+    const res = await apiJson('/api/marketing/activities', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'sync_sheet' }),
+    });
+    if ((!res.sheetSync || !res.sheetSync.ok) && isAdminRole() && getConfig().appsScriptUrl) {
+      const fallback = await mirrorActivitiesViaAppsScript(res.items || []);
+      if (fallback) res.sheetSync = fallback;
+    }
+    return res;
+  }
 
   // Register Service Worker + PWA install button
   if ('serviceWorker' in navigator) {
@@ -1247,5 +1295,9 @@
     uploadShopeeMediaFile: uploadShopeeMediaFile,
     getShopeeArchiveFromSheet: getShopeeArchiveFromSheet,
     saveShopeeArchiveToSheet: saveShopeeArchiveToSheet,
+    getMarketingActivities: getMarketingActivities,
+    saveMarketingActivity: saveMarketingActivity,
+    deleteMarketingActivity: deleteMarketingActivity,
+    syncMarketingActivitiesToSheet: syncMarketingActivitiesToSheet,
   };
 })();

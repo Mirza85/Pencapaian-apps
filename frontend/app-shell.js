@@ -16,7 +16,8 @@
     { id: 'akuisisi', name: 'Akuisisi', icon: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>' },
     { id: 'crm', name: 'CRM', icon: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>' },
     { id: 'estimasi', name: 'Estimasi', icon: '<path d="M3 17l5-5 4 3 8-9"/><path d="M15 6h5v5"/>' },
-    { id: 'evaluasi', name: 'Evaluasi', icon: '<path d="M9 5H5v16h14V5h-4"/><path d="M9 3h6v4H9zM8 12h8M8 16h5"/>' }
+    { id: 'evaluasi', name: 'Evaluasi', icon: '<path d="M9 5H5v16h14V5h-4"/><path d="M9 3h6v4H9zM8 12h8M8 16h5"/>' },
+    { id: 'aktivitas', name: 'Aktivitas Marketing', icon: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 10h18M8 14h4M8 18h7"/>' }
   ];
   var currentPage = 'overview';
 
@@ -26,12 +27,12 @@
     NAV.forEach(function (p) { host.appendChild(pages[p.id].el); });
   }
   function renderCurrent() {
-    if ((Z.DATA || currentPage === 'shopee-api' || currentPage === 'database-sku') && pages[currentPage]) pages[currentPage].render();
+    if ((Z.DATA || currentPage === 'shopee-api' || currentPage === 'database-sku' || currentPage === 'aktivitas') && pages[currentPage]) pages[currentPage].render();
   }
   function go(id) {
     currentPage = id;
     Z.workspace.active(id);
-    if (id === 'shopee-api' || id === 'database-sku') { var f = $('#fatal'); if (f) f.hidden = true; }
+    if (id === 'shopee-api' || id === 'database-sku' || id === 'aktivitas') { var f = $('#fatal'); if (f) f.hidden = true; }
     Object.keys(pages).forEach(function (k) { pages[k].el.hidden = k !== id; });
     document.querySelectorAll('#nav button').forEach(function (b) {
       if (b.getAttribute('data-p') === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');

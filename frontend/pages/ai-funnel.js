@@ -82,7 +82,7 @@
       return {jedaHari:lag,pasangan:n,r};
     });
   }
-  Z.funnelBrief=({mode,start,end,today,variant='total',shop='all'})=>{
+  Z.funnelBrief=({mode,start,end,today,variant='total',shop='all',activities})=>{
     if(!Z.DATA||Z.DATA.sourceMode==='sandbox-demo')throw Error('Data dashboard belum siap. Muat ulang halaman.');
     if(Date.parse(end)-Date.parse(start)>89*day)throw Error('Pilih maksimal 90 hari untuk data dashboard.');
     const inside=d=>/^\d{4}-\d\d-\d\d$/.test(d)&&d>=start&&d<=end;
@@ -146,6 +146,25 @@
       notes.push('Korelasi Pearson deskriptif. H+n membandingkan biaya hari H dengan trafik n hari kemudian. Minimal 28 pasang tanggal lengkap untuk semua toko yang tercantum, kedua seri harus bervariasi. Hari ini dikecualikan. Tidak mengukur atribusi, elastisitas atau sebab-akibat.');
     }
     if(end===today)notes.push('Hari ini parsial.');
+    const actList=Array.isArray(activities)?activities:(Array.isArray(Z.DATA.aktivitas)?Z.DATA.aktivitas:[]);
+    if(actList.length){
+      const winStart=new Date(Date.parse(start)-7*day).toISOString().slice(0,10);
+      const actCols=['id','mulai','selesai','divisi','marketplace','toko','varian','jenis','sebelum','sesudah','tujuan','catatan'];
+      const matched=actList.filter(a=>{
+        const sd=String(a&&a.startDate||'').slice(0,10);
+        const ed=String((a&&a.endDate)||sd).slice(0,10);
+        return /^\d{4}-\d\d-\d\d$/.test(sd)&&ed>=winStart&&sd<=end;
+      }).map(a=>({
+        id:a.id||'',mulai:a.startDate||'',selesai:a.endDate||a.startDate||'',
+        divisi:a.division||'',marketplace:a.marketplace||'',toko:a.store||'',varian:a.variant||'',
+        jenis:a.activityType||'',sebelum:a.beforeState||'',sesudah:a.afterState||'',
+        tujuan:a.goal||'',catatan:a.notes||''
+      }));
+      if(matched.length){
+        report.aktivitasMarketing={...compact(actCols,matched),jumlah:matched.length};
+        lines.push('Aktivitas marketing terkait ('+winStart+' s/d '+end+'): '+matched.length+' catatan');
+      }
+    }
     report.catatan=notes;
     return {report,lines};
   };

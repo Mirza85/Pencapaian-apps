@@ -6,7 +6,7 @@
     ['Dashboard', ['overview', 'kontribusi']],
     ['Performa bisnis', ['marketplace', 'iklan', 'akuisisi', 'crm']],
     ['Analisis produk', ['tinjauan', 'varian', 'database-sku']],
-    ['Perencanaan', ['estimasi', 'evaluasi']],
+    ['Perencanaan', ['estimasi', 'evaluasi', 'aktivitas']],
     ['Integrasi', ['shopee-api']]
   ];
   const drawer = $('#z-drawer'), rail = $('.rail'), mobile = matchMedia('(max-width:820px)');

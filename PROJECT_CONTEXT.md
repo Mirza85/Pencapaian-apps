@@ -52,3 +52,4 @@
 - **Channel Pages:** `frontend/pages/akuisisi.js`, `frontend/pages/marketplace.js`, `frontend/pages/crm.js`, `frontend/pages/tinjauan-produk.js`
 - **Shopee API & Scheduled Sync:** `frontend/pages/shopee-api.js`, `frontend/pages/shopee-api-views.js`, `frontend/pages/shopee-performance.js`, `backend/worker.js`, `backend/sync-clock.js`
 - **Apps Script Backend:** `backend/Code.gs`
+- **Marketing Activity Timeline:** `frontend/pages/aktivitas.js` (KV `marketing:activities` <-> `Data Zymuno Apps V2` `'Aktivitas Marketing'` -> `Zymuno AI Knowledge` `'Aktivitas'`)

@@ -37,6 +37,7 @@ const CONFIG = {
   SHEET_SHOPEE_VIDEO: 'Shopee API Video',
   SHEET_SHOPEE_SKU: 'Shopee API SKU',
   SHEET_USERS: 'Manajemen Akun',
+  SHEET_MARKETING_ACTIVITIES: 'Aktivitas Marketing',
   // Opsional: isi ID folder Google Drive tujuan arsip file upload. Jika kosong, folder dibuat otomatis.
   DRIVE_FOLDER_ID: '',
   DRIVE_FOLDER_NAME: 'Zymuno - Upload Tinjauan Produk',
@@ -144,6 +145,12 @@ function dispatchApiAction_(action, payload) {
   }
   if (act === 'syncAuthUsers') {
     return syncAuthUsers_(p);
+  }
+  if (act === 'getMarketingActivities') {
+    return getMarketingActivities_();
+  }
+  if (act === 'syncMarketingActivities') {
+    return syncMarketingActivities_(p);
   }
   throw new Error('Action tidak dikenal: ' + act);
 }
@@ -2127,6 +2134,100 @@ function syncAuthUsers_(body) {
           safeArchiveCell_(u.passwordHash || u.password_hash || ''),
           safeArchiveCell_(u.createdAt || nowIso),
           safeArchiveCell_(u.updatedAt || nowIso)
+        ];
+      });
+    if (rows.length) {
+      sh.getRange(2, 1, rows.length, width).setValues(rows);
+    }
+    SpreadsheetApp.flush();
+    return { ok: true, synced: rows.length, sheetName: sh.getName() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Marketing Activity Timeline (Worker KV -> Google Sheets)           */
+/* ------------------------------------------------------------------ */
+
+const MARKETING_ACTIVITY_HEADERS = [
+  'id', 'startDate', 'endDate', 'division', 'marketplace', 'store',
+  'variant', 'activityType', 'beforeState', 'afterState',
+  'goal', 'notes', 'createdBy', 'timestamp'
+];
+
+function marketingActivitySheet_() {
+  const ss = openSpreadsheet_();
+  const name = CONFIG.SHEET_MARKETING_ACTIVITIES || 'Aktivitas Marketing';
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name);
+  }
+  const width = MARKETING_ACTIVITY_HEADERS.length;
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, width).setValues([MARKETING_ACTIVITY_HEADERS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  } else if (sh.getLastColumn() < width) {
+    sh.getRange(1, 1, 1, width).setValues([MARKETING_ACTIVITY_HEADERS]).setFontWeight('bold');
+  }
+  return sh;
+}
+
+function getMarketingActivities_() {
+  const ss = openSpreadsheet_();
+  const name = CONFIG.SHEET_MARKETING_ACTIVITIES || 'Aktivitas Marketing';
+  const sh = ss.getSheetByName(name);
+  if (!sh || sh.getLastRow() <= 1) {
+    return { ok: true, items: [] };
+  }
+  const rows = readValues_(sh, ss.getSpreadsheetTimeZone());
+  const headers = rows[0].map(function (h) { return String(h || '').trim(); });
+  const items = [];
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row[0] && !row[1]) continue;
+    const obj = {};
+    headers.forEach(function (h, idx) {
+      if (!h) return;
+      const raw = row[idx];
+      obj[h] = typeof raw === 'string' ? raw.replace(/^'(?=[=+@\-])/, '').trim() : String(raw == null ? '' : raw);
+    });
+    if (!obj.startDate) continue;
+    items.push(obj);
+  }
+  return { ok: true, items: items };
+}
+
+function syncMarketingActivities_(body) {
+  const incoming = body && Array.isArray(body.activities) ? body.activities : [];
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    const sh = marketingActivitySheet_();
+    const width = MARKETING_ACTIVITY_HEADERS.length;
+    const lastRow = sh.getLastRow();
+    if (lastRow > 1) {
+      sh.getRange(2, 1, lastRow - 1, width).clearContent();
+    }
+    const nowIso = new Date().toISOString();
+    const rows = incoming
+      .filter(function (a) { return a && a.startDate && a.activityType; })
+      .map(function (a) {
+        return [
+          safeArchiveCell_(a.id || ''),
+          safeArchiveCell_(a.startDate || ''),
+          safeArchiveCell_(a.endDate || a.startDate || ''),
+          safeArchiveCell_(a.division || 'Semua Divisi'),
+          safeArchiveCell_(a.marketplace || 'Semua'),
+          safeArchiveCell_(a.store || 'Semua Toko'),
+          safeArchiveCell_(a.variant || 'Semua Varian'),
+          safeArchiveCell_(a.activityType || ''),
+          safeArchiveCell_(a.beforeState || ''),
+          safeArchiveCell_(a.afterState || ''),
+          safeArchiveCell_(a.goal || ''),
+          safeArchiveCell_(a.notes || ''),
+          safeArchiveCell_(a.createdBy || ''),
+          safeArchiveCell_(a.timestamp || nowIso)
         ];
       });
     if (rows.length) {

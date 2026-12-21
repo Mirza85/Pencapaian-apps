@@ -57,9 +57,16 @@
     }
     async function refresh(){
       try{
-        const result=await hy.gemini({action:'center'});
+        const [result, actRes]=await Promise.all([
+          hy.gemini({action:'center'}),
+          hy.getMarketingActivities ? hy.getMarketingActivities().catch(()=>null) : Promise.resolve(null)
+        ]);
         if(!current())return;
         data=result;
+        if(actRes&&Array.isArray(actRes.items)&&!actRes.isDemo){
+          data.activities=actRes.items;
+          if(Z.DATA)Z.DATA.aktivitas=actRes.items;
+        }
         const selected=trafficShop.value;
         trafficShop.replaceChildren(h('option',{value:'all',text:'Semua toko dengan data'}),...Z.trafficStores().map(([value,text])=>h('option',{value,text,selected:selected===value})));
         store.replaceChildren(h('option',{value:'all',text:'Semua toko'}),...data.shops.map(x=>h('option',{value:x.id,text:x.name,selected:x.id===shop})));
@@ -149,7 +156,7 @@
           let local;
           if(mode.value!=='api'){
             local=Z.funnelBrief({mode:mode.value,start:from.value,end:to.value,today,
-              variant:mode.value==='entry'?variant.value:'total',shop:trafficShop.value});
+              variant:mode.value==='entry'?variant.value:'total',shop:trafficShop.value,activities:data.activities});
             prompt.push(JSON.stringify(local.report));
           }
           if(useApi){
@@ -184,7 +191,7 @@
         card(h('b',{text:'Zymuno AI Knowledge'}),link('Panduan & Data Dictionary ↗',data.knowledge+'/edit#gid=1521629063'),link('KPI Bulanan ↗',data.knowledge+'/edit#gid=21122603'),link('KPI Marketplace (Dibayar & Bersih) ↗',data.knowledge+'/edit#gid=21122601'),link('Akuisisi dan CRM ↗',data.knowledge+'/edit#gid=21122602'),link('Trafik ADV ↗',data.knowledge+'/edit#gid=12814021'),note('KPI dari Data Entry. GMV iklan hanya untuk evaluasi iklan. Unggahan lokal bisa lebih baru dari Drive.'),
           row(link('Aktivitas promosi ↗',data.knowledge+'/edit#gid=829862043'),link('Target toko ↗',data.knowledge+'/edit#gid=1707129125')),
           note('Sinkronisasi arsip KV terakhir. Pembaruan Sheets dapat tertunda.'),
-          ...[['orders','Pesanan'],['ads','Iklan'],['returns','Retur']].map(([k,title])=>row(note(title),note(stamp(data.updated[k])))),
+          ...[['orders','Pesanan'],['ads','Iklan'],['returns','Retur'],['activities','Aktivitas']].map(([k,title])=>row(note(title),note(stamp(data.updated[k])))),
           btn('Muat ulang status',refresh)));
     }
     await refresh();

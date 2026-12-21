@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zymuno-apps-v23';
+const CACHE_NAME = 'zymuno-apps-v24';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -23,6 +23,7 @@ const APP_SHELL_ASSETS = [
   './pages/overview.js',
   './pages/estimasi.js',
   './pages/evaluasi.js',
+  './pages/aktivitas.js',
   './pages/tinjauan-produk.js',
   './pages/shopee-api-views.js',
   './pages/shopee-performance.js',
