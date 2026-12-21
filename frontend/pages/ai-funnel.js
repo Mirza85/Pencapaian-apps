@@ -13,7 +13,7 @@
   Z.trafficStores=()=>[...new Map(tp().map(x=>[shopKey(x),shopTitle(x)])).entries()];
   const fields={
     ak:['iklan','biaya','lead','closing','botol','gOmzet','nOmzet'],
-    mp:['iklan','platform','nonIklan','biaya','gClosing','nClosing','gOmzet','nOmzet'],
+    mp:['iklan','platform','nonIklan','biaya','gClosing','nClosing','gOmzet','rValue','nOmzet'],
     crm:['biaya','closing','botol','omzet']
   };
   const trafficFields=['pengunjungProduk','halamanDilihat','klikPencarian','pengunjungKeranjang','melihatTanpaMembeli','pembeliDibuat','pembeliSiapDikirim'];
@@ -30,6 +30,14 @@
           const sales=!['biaya','iklan','platform','nonIklan','lead'].includes(k);
           r[k]=sales&&x.d>m.lastDay?null:x[k];
           if(id==='mp'&&!m.breakdown&&['iklan','platform','nonIklan'].includes(k))r[k]=null;
+        }
+        if(id==='mp'){
+          // A return can be posted even when there were no new paid orders that day.
+          if(x.d>m.lastDay && Number.isFinite(x.rValue) && x.rValue!==0){
+            r.gOmzet=x.gOmzet;
+            r.rValue=x.rValue;
+          }
+          r.nOmzet=Number.isFinite(r.gOmzet)&&Number.isFinite(r.rValue)?r.gOmzet-r.rValue:null;
         }
         rows.push(r);
       }
@@ -93,11 +101,24 @@
         const sales=total(booked,key);
         const biaya=total(rows,'biaya');
         report.dataEntry[name]={...compact(['date',...fields[id]],rows),hariPenjualan:booked.length,omzet:sales,biaya};
-        lines.push(name+' · '+booked.length+'/'+count+' hari penjualan · Rp'+num(sales));
+        if(id==='mp'){
+          const mp=report.dataEntry[name];
+          mp.kolom=mp.kolom.map(k=>({gOmzet:'omzetDibayar',rValue:'returRefund',nOmzet:'omzetBersih'})[k]||k);
+          mp.omzetDibayar=total(booked,'gOmzet');
+          mp.returRefund=total(booked,'rValue');
+          mp.omzetBersih=total(booked,'nOmzet');
+          delete mp.omzet;
+          lines.push(name+' · '+booked.length+'/'+count+' hari',
+            'Dibayar Rp'+num(mp.omzetDibayar)+' · Retur Rp'+num(mp.returRefund),
+            'Omzet bersih MP Rp'+num(mp.omzetBersih));
+        }else{
+          const label=id==='crm'?'dilaporkan':Z.state.basis==='bersih'?'estimasi bersih':'sebelum retur';
+          lines.push(name+' ('+label+') · '+booked.length+'/'+count+' hari penjualan · Rp'+num(sales));
+        }
         if(booked.length<count)notes.push(name+' tidak mencakup semua hari penjualan. Biaya tersedia untuk '+rows.length+' hari.');
       }
       if(variant!=='total')notes.push('Filter varian hanya berlaku pada Akuisisi dan CRM. Jangan hitung total brand lintas cakupan.');
-      notes.push('g = kotor, n = bersih. CRM memakai omzet yang dilaporkan. Jangan anggap semua biaya iklan Akuisisi khusus Meta tanpa konfirmasi. Baris seluruhnya nol dikecualikan karena bisa belum diisi.');
+      notes.push('Marketplace: omzet bersih = omzet dibayar dikurangi retur/refund Data Entry satu kali. Akuisisi: gOmzet sebelum retur, nOmzet estimasi bersih. CRM memakai omzet yang dilaporkan. Jangan anggap semua biaya iklan Akuisisi khusus Meta tanpa konfirmasi. Baris seluruhnya nol dikecualikan karena bisa belum diisi.');
       if(!Object.values(report.dataEntry).some(v=>v.baris?.length))throw Error('Data Entry kosong untuk periode ini.');
     }
     if(mode!=='entry'){

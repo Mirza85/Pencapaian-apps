@@ -9,7 +9,7 @@ function fixture(){
   Z.DATA={
     akuisisi:{fields:['iklan','biaya','gOmzet','nOmzet','closing','lead'],months:[{...month,variants:{
       essential:days.map(d=>[d,d*d,d*d+1,500,400,1,4]),men:[[1,5,6,30,20,1,2]]}}]},
-    marketplace:{channels:['total'],fields:['gOmzet','nOmzet','biaya'],months:[{...month,days:[[1,[1000,700,80]]]}]},
+    marketplace:{channels:['total'],fields:['gOmzet','nOmzet','biaya','rValue'],months:[{...month,days:[[1,[1000,800,80,300]]]}]},
     crm:{fields:['omzet','biaya','closing'],months:[{...month,variants:{essential:[[1,500,50,1]]}}]},
     tinjauanProduk:days.filter(d=>d!==5).map(d=>({date:date(d),storeName:'Z',kanal:'shopee',pengunjungProduk:d*d,
       halamanDilihat:d*d*2,pengunjungKeranjang:1,order_sn:'PRIVATE'}))
@@ -22,7 +22,10 @@ test('management basis, variant scope, missing sales, no traffic or API in entry
   assert.equal(x.dataEntry.Akuisisi.omzet,30*400);
   assert.equal(x.dataEntry.Akuisisi.baris.at(-1)[3],4);
   assert.equal(x.dataEntry.Akuisisi.baris.at(-1)[4],null);
-  assert.equal(x.dataEntry.Marketplace.omzet,700);
+  assert.equal(x.dataEntry.Marketplace.omzetDibayar,1000);
+  assert.equal(x.dataEntry.Marketplace.returRefund,300);
+  assert.equal(x.dataEntry.Marketplace.omzetBersih,700);
+  assert.equal(x.dataEntry.Marketplace.baris[0].at(-1),700);
   assert.equal(x.dataEntry.CRM.omzet,500);
   assert(!x.trafik);
   Z.state.basis='kotor';

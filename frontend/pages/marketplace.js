@@ -52,11 +52,11 @@
       setTile(pg, 'Omzet', lo, rpShort(S.omz), rpFull(S.omz));
       var o = clear(r.dOmzet);
       var bridge = h('ul', { class: 'rows' },
-        bridgeRow('Omzet kotor', rpShort(S.gOmzet), '', null, true, state.basis === 'kotor'),
+        bridgeRow('Omzet dibayar', rpShort(S.gOmzet), '', null, true, state.basis === 'kotor'),
         bridgeRow('Retur', rpShort(-S.rValue), S.returPct == null ? '' : pct(S.returPct), 'var(--c-retur)', false, false),
         bridgeRow('Omzet bersih', rpShort(S.nOmzet), '', 'var(--c-bersih)', false, state.basis === 'bersih'));
       o.appendChild(bridge);
-      o.appendChild(h('p', { class: 'p-note', text: 'Persen retur dihitung dari omzet kotor.' }));
+      o.appendChild(h('p', { class: 'p-note', text: 'Omzet dibayar berasal dari Data Entry. Omzet bersih = omzet dibayar dikurangi retur dan refund.' }));
 
       /* CAC */
       var lv = cacLevel(S.cac);
@@ -96,7 +96,7 @@
         { k: 'd', t: 'Tgl' },
         { k: 'clo', t: 'Closing', f: f0, sales: true },
         { k: 'bot', t: 'Botol', f: f0, sales: true },
-        { k: 'gOmzet', t: 'Omzet kotor', f: rp, sales: true },
+        { k: 'gOmzet', t: 'Omzet dibayar', f: rp, sales: true },
         { k: 'rValue', t: 'Retur', f: rp, sales: true },
         { k: 'nOmzet', t: 'Omzet bersih', f: rp, sales: true },
         { k: 'growth', t: 'Growth omzet', sales: true, tip: 'Dibanding hari sebelumnya. Tgl 1 dibanding hari terakhir bulan sebelumnya.' }
