@@ -61,7 +61,7 @@
   var intelligencePage = (function () {
     var pg = { id: 'intelligence', nav: 'intelligence', r: {}, redraws: [] };
     pg.el = h('section', { class: 'page', 'data-page': 'intelligence', hidden: true });
-    var state = { tab: 'summary', days: 30, variant: 'total', trafficShop: 'all', simPct: -10, eqMetric: 'mpNet', baActId: '', baWin: 7, corrPair: 'acqCost_traf', rollWin: 14, rollLag: 0, controlMpAds: true, activities: [], actLoaded: false, actErr: '' };
+    var state = { tab: 'summary', days: 30, variant: 'total', trafficShop: 'all', simPct: -10, simChannel: 'acq', eqMetric: 'mpNet', baActId: '', baWin: 7, corrPair: 'acqCost_traf', rollWin: 14, rollLag: 0, controlMpAds: true, activities: [], actLoaded: false, actErr: '' };
 
     pageShell(pg, 'Marketing Intelligence', {
       month: false, basis: false,
@@ -170,7 +170,7 @@
       r.content.hidden = false;
       r.error.hidden = true;
       r.empty.hidden = true;
-      r.sub.textContent = 'Workspace analitik lintas divisi (Tahap 3) — acuan KPI resmi Data Entry, cakupan trafik tervalidasi, dan konteks aktivitas.';
+      r.sub.textContent = 'Workspace analitik lintas divisi (Tahap 3–6) — acuan KPI resmi Data Entry, elastisitas terkontrol, dan simulator budget tervalidasi.';
       if (forceAct) ensureActivities();
       else if (!state.actLoaded) ensureActivities();
       populateTrafficShops();
@@ -797,41 +797,269 @@
         ));
       } else if (state.tab === 'sim') {
         r.eqBox.hidden = true;
-        setNotice('Model Elastisitas (Tahap 5) sudah tersedia di tab Elasticity Model. Simulator Budget interaktif akan diaktifkan di Tahap 6 memakai model yang lolos validasi saja.', false);
-        var slider = h('input', { type: 'range', class: 'mi-slider', min: '-50', max: '50', step: '10', value: String(state.simPct) });
+        var E6 = Z.elasticity;
+        var S6 = Z.simulator;
+        if (!E6 || !S6) {
+          setNotice('Modul Elasticity (Tahap 5) atau Budget Simulator (Tahap 6) belum termuat.', true);
+          return;
+        }
+
+        setNotice('Budget Simulator (Tahap 6): semua estimasi perubahan dihitung hanya dari model Log-Log Distributed Lag (Tahap 5) yang lolos uji validasi (n >= 28, df >= 12, Adj R² > 0). Metrik yang modelnya belum valid otomatis dikunci beserta alasannya dan tidak menampilkan estimasi palsu.', false);
+        var resE6 = E6.runAllModels(Z.DATA, { today: today, trafficShop: state.trafficShop, activities: state.activities, controlMpAds: state.controlMpAds });
+        var models6 = (resE6 && resE6.models) || [];
+        var tStores6 = (resE6 && resE6.maps && resE6.maps.trafficStores) || [];
+        var base6 = {
+          acqCost: acqCost,
+          acqLead: sumCol(acq.kolom, acq.baris, 'lead') || 0,
+          acqNet: acqNet,
+          trafVis: Number(traf.pengunjung || 0),
+          mpNet: mpNet,
+          mpCost: mpCost,
+          mpAdsCost: sumCol(mp.kolom, mp.baris, 'iklan') || 0,
+          crmNet: crmNet,
+          crmCost: crmCost
+        };
+
+        var simParamsBase = {
+          baseline: base6,
+          models: models6,
+          variantScoped: varScoped,
+          trafficStores: tStores6
+        };
+
+        var chanSel = h('select', { class: 'sel', 'aria-label': 'Kanal budget yang disimulasikan' },
+          h('option', { value: 'acq', text: 'Simulasi Budget Akuisisi / Meta (Full Funnel)', selected: state.simChannel !== 'mp_ads' }),
+          h('option', { value: 'mp_ads', text: 'Simulasi Biaya Iklan MP -> Omzet MP (Okt 2026+)', selected: state.simChannel === 'mp_ads' })
+        );
+        var mpAdsToggle = h('input', { type: 'checkbox', checked: !!state.controlMpAds });
+        mpAdsToggle.addEventListener('change', function () { state.controlMpAds = !!mpAdsToggle.checked; renderAll(); });
+
         var simValLbl = h('b', { text: (state.simPct > 0 ? '+' : '') + state.simPct + '%' });
-        var simBudgetLbl = h('b', { text: rpFull(Math.round(acqCost * (1 + state.simPct / 100))) });
-        var simDeltaLbl = h('b', { text: rpFull(Math.round(acqCost * (state.simPct / 100))) });
+        var slider = h('input', { type: 'range', class: 'mi-slider', min: '-50', max: '50', step: '1', value: String(state.simPct), 'aria-label': 'Persentase perubahan budget' });
+        var presetHost = h('div', { class: 'mi-tabs', style: 'margin-bottom:0' });
+        var presetBtns = S6.PRESET_PCTS.map(function (p) {
+          var b = h('button', {
+            type: 'button', class: 'mi-tab', 'data-pct': String(p),
+            'aria-selected': p === state.simPct ? 'true' : 'false',
+            text: (p > 0 ? '+' : '') + p + '%'
+          });
+          b.addEventListener('click', function () {
+            state.simPct = p;
+            slider.value = String(p);
+            refreshSimUI();
+          });
+          presetHost.appendChild(b);
+          return b;
+        });
+
+        var simResultHost = h('div', { class: 'stack' });
+
+        function fmtSignedRp(v) {
+          if (v == null || !isFinite(v)) return '–';
+          return (v > 0 ? '+' : (v < 0 ? '-' : '')) + rpFull(Math.abs(v));
+        }
+        function fmtSignedNum(v) {
+          if (v == null || !isFinite(v)) return '–';
+          return (v > 0 ? '+' : (v < 0 ? '-' : '')) + f0(Math.abs(v));
+        }
+        function fmtSignedPct(v) {
+          if (v == null || !isFinite(v)) return '–';
+          return (v > 0 ? '+' : '') + f2(v) + '%';
+        }
+        function outcomeCard(res, isCount) {
+          var fmtAbs = isCount ? f0 : rpFull;
+          var fmtDelta = isCount ? fmtSignedNum : fmtSignedRp;
+          if (!res || !res.available) {
+            return cardKv(res ? res.label : 'Metrik', 'Terkunci', [
+              ['Status', 'Belum layak disimulasikan'],
+              ['Alasan', (res && res.reason) ? res.reason : 'Model belum lolos validasi.']
+            ]);
+          }
+          var badge = res.significant ? ('e=' + res.elasticity + ' • 95% Sig.') : ('e=' + res.elasticity + ' • CI lewati 0');
+          var rows = [
+            ['Baseline (' + state.days + ' hari)', fmtAbs(res.baseline)],
+            ['Estimasi Baru', fmtAbs(res.projected) + ' (' + fmtSignedPct(res.pctDelta) + ')'],
+            ['Selisih Proyeksi', fmtDelta(res.delta)],
+            ['Rentang 95% CI', fmtAbs(res.projectedLow) + ' s/d ' + fmtAbs(res.projectedHigh)],
+            ['Ketidakpastian %', fmtSignedPct(res.pctLow) + ' s/d ' + fmtSignedPct(res.pctHigh)]
+          ];
+          if (res.scopeWarning) rows.push(['Cakupan Toko', res.scopeWarning]);
+          if (res.caveat) rows.push(['Catatan Uji', res.caveat]);
+          return cardKv(res.label, badge, rows);
+        }
+
+        function refreshSimUI() {
+          simValLbl.textContent = (state.simPct > 0 ? '+' : '') + state.simPct + '%';
+          presetBtns.forEach(function (b) {
+            b.setAttribute('aria-selected', Number(b.getAttribute('data-pct')) === state.simPct ? 'true' : 'false');
+          });
+          clear(simResultHost);
+
+          if (state.simChannel === 'mp_ads') {
+            var mpSim = S6.simulateMpAdsScenario(Object.assign({}, simParamsBase, { pctChange: state.simPct }));
+            var bMp = mpSim.budget;
+            simResultHost.appendChild(h('div', { class: 'mi-grid3' },
+              cardKv('Skenario Biaya Iklan MP', (state.simPct > 0 ? '+' : '') + state.simPct + '%', [
+                ['Biaya Iklan MP Aktual', mpSim.hasBaselineCost ? rpFull(bMp.baselineCost) : 'Kosong (Data < Okt 2026)'],
+                ['Proyeksi Biaya Iklan', rpFull(bMp.projectedCost || 0)],
+                [bMp.costSavings >= 0 ? 'Estimasi Penghematan' : 'Tambahan Biaya', bMp.costSavings >= 0 ? rpFull(bMp.costSavings) : rpFull(Math.abs(bMp.costSavings))]
+              ]),
+              outcomeCard(mpSim.outcomes.mpNet, false),
+              cardKv('Cakupan Skenario MP Ads', 'Okt 2026+', [
+                ['Variabel Model', 'Biaya Iklan MP -> Omzet Bersih MP'],
+                ['Catatan', 'Model ini tidak mensimulasikan Lead CS, Trafik, atau CRM. Pilih kanal Akuisisi untuk simulasi Full Funnel.']
+              ])
+            ));
+            return;
+          }
+
+          var sim = S6.simulateAcqScenario(Object.assign({}, simParamsBase, { pctChange: state.simPct }));
+          var bgt = sim.budget;
+          var saveLabel = bgt.costSavings >= 0 ? 'Estimasi Penghematan Biaya' : 'Tambahan Kebutuhan Budget';
+          var saveVal = bgt.costSavings >= 0 ? rpFull(bgt.costSavings) : ('+' + rpFull(Math.abs(bgt.costSavings)));
+
+          var brandRows;
+          if (sim.brandRevenue.available) {
+            var br = sim.brandRevenue, mr = sim.mer;
+            brandRows = [
+              ['Total Omzet Brand Aktual', rpFull(br.baseline)],
+              ['Estimasi Omzet Brand Baru', rpFull(br.projected) + ' (' + fmtSignedPct(br.pctDelta) + ')'],
+              ['Rentang Ketidakpastian Brand', rpFull(br.projectedLow) + ' s/d ' + rpFull(br.projectedHigh)],
+              ['MER Internal Aktual (Biaya÷Omzet)', mr.baselineMerPct != null ? (f2(mr.baselineMerPct) + '% (' + f2(mr.baselineRoasX) + 'x)') : '–'],
+              ['Estimasi MER Baru', mr.projectedMerPct != null ? (f2(mr.projectedMerPct) + '% (' + f2(mr.projectedRoasX) + 'x)') : '–'],
+              ['Rentang MER (95% CI)', (mr.merLowPct != null ? f2(mr.merLowPct) + '%..' + f2(mr.merHighPct) + '%' : '–')]
+            ];
+          } else {
+            brandRows = [
+              ['Status Total Brand & MER', 'Terkunci — mencegah estimasi palsu'],
+              ['Alasan', sim.brandRevenue.reason]
+            ];
+            if (sim.partialRevenue) {
+              var pr = sim.partialRevenue;
+              brandRows.push(['Subtotal Tervalidasi (' + pr.includedLabels.length + '/3 divisi)', rpFull(pr.baseline) + ' -> ' + rpFull(pr.projected) + ' (' + fmtSignedPct(pr.pctDelta) + ')']);
+              brandRows.push(['Divisi Dikecualikan', pr.excludedLabels.join(', ')]);
+            }
+          }
+
+          simResultHost.appendChild(h('div', { class: 'mi-grid3' },
+            cardKv('1. Skenario Budget Akuisisi', (state.simPct > 0 ? '+' : '') + state.simPct + '%', [
+              ['Biaya Aktual (' + state.days + ' hari)', rpFull(bgt.baselineCost)],
+              ['Proyeksi Biaya Akuisisi Baru', rpFull(bgt.projectedCost)],
+              [saveLabel, saveVal],
+              ['Total Biaya Brand Baru', rpFull(bgt.projectedBrandCost)]
+            ]),
+            outcomeCard(sim.outcomes.lead, true),
+            outcomeCard(sim.outcomes.trafik, true)
+          ));
+
+          simResultHost.appendChild(h('div', { class: 'mi-grid3' },
+            outcomeCard(sim.outcomes.acqNet, false),
+            outcomeCard(sim.outcomes.mpNet, false),
+            outcomeCard(sim.outcomes.crmNet, false)
+          ));
+
+          simResultHost.appendChild(h('div', { class: 'mi-grid3' },
+            cardKv('7. Total Omzet Brand & MER', sim.brandRevenue.available ? 'Lengkap (3/3 Divisi)' : 'Terkunci / Parsial', brandRows),
+            cardKv('8. Ringkasan Kesiapan Model', models6.filter(function (m) { return m.validated; }).length + '/' + models6.length + ' Valid', [
+              ['Lead CS', sim.outcomes.lead.available ? (sim.outcomes.lead.significant ? 'Valid & Sig.' : 'Valid (CI lewati 0)') : 'Terkunci'],
+              ['Trafik MP', sim.outcomes.trafik.available ? (sim.outcomes.trafik.significant ? 'Valid & Sig.' : 'Valid (CI lewati 0)') : 'Terkunci'],
+              ['Omzet Akuisisi', sim.outcomes.acqNet.available ? (sim.outcomes.acqNet.significant ? 'Valid & Sig.' : 'Valid (CI lewati 0)') : 'Terkunci'],
+              ['Omzet Marketplace', sim.outcomes.mpNet.available ? (sim.outcomes.mpNet.significant ? 'Valid & Sig.' : 'Valid (CI lewati 0)') : 'Terkunci'],
+              ['Omzet CRM', sim.outcomes.crmNet.available ? (sim.outcomes.crmNet.significant ? 'Valid & Sig.' : 'Valid (CI lewati 0)') : 'Terkunci']
+            ]),
+            h('div', { class: 'mi-card' },
+              h('div', { class: 'mi-card-head' }, h('b', { text: '9. Konsultasi AI & Batasan' }), h('span', { class: 'mi-pill', text: 'Custom Gem' })),
+              h('p', { class: 'p-sub', style: 'margin:0', text: 'Bawa hasil simulasi tervalidasi beserta ketidakpastian 95% CI dan alasan metrik terkunci ke Custom Gem Gemini pribadi (tanpa klaim palsu).' }),
+              h('button', {
+                type: 'button', class: 'btn sp-btn-pri',
+                onclick: function () {
+                  if (typeof Z.openAI !== 'function') return;
+                  var parts = ['Simulasi skenario perubahan budget Akuisisi ' + (state.simPct > 0 ? '+' : '') + state.simPct + '% pada periode ' + start + ' s/d ' + end + ' (' + saveLabel + ': ' + saveVal + ').'];
+                  [['Lead CS', sim.outcomes.lead], ['Trafik MP', sim.outcomes.trafik], ['Omzet Akuisisi', sim.outcomes.acqNet], ['Omzet MP', sim.outcomes.mpNet], ['Omzet CRM', sim.outcomes.crmNet]].forEach(function (pair) {
+                    var o = pair[1];
+                    parts.push(o.available
+                      ? ('- ' + pair[0] + ': ' + fmtSignedPct(o.pctDelta) + ' (95% CI: ' + fmtSignedPct(o.pctLow) + ' s/d ' + fmtSignedPct(o.pctHigh) + ', e=' + o.elasticity + ')')
+                      : ('- ' + pair[0] + ': TERKUNCI (' + o.reason + ')'));
+                  });
+                  var qTxt = parts.join('\n') + '\n\nBerdasarkan angka tervalidasi dan keterbatasan di atas, apa risiko dan rekomendasi alokasi budget terbaik?';
+                  Z.openAI('chat', state.variant, '', [start, end]).then(function () {
+                    var ta = document.querySelector('#ai-desk textarea');
+                    if (ta) { ta.value = qTxt; ta.dispatchEvent(new Event('input')); ta.focus(); }
+                  });
+                }
+              }, '✦ Tanya Custom Gem tentang Skenario Ini')
+            )
+          ));
+
+          // Sensitivity Matrix across all presets (-50% .. +50%)
+          var matrix = S6.buildScenarioMatrix(simParamsBase);
+          function cellOutcome(o, isCount) {
+            if (!o || !o.available) return 'Terkunci';
+            var main = isCount ? fmtSignedNum(o.delta) : fmtSignedRp(o.delta);
+            return main + ' (' + fmtSignedPct(o.pctDelta) + ')';
+          }
+          simResultHost.appendChild(h('section', { class: 'panel stack' },
+            h('div', { class: 'p-head' }, h('div', null,
+              h('h2', { text: 'Matriks Sensitivitas Skenario (-50% s/d +50%)' }),
+              h('p', { class: 'p-sub', text: 'Klik baris skenario mana saja untuk memindahkan slider ke angka tersebut. Nilai "Terkunci" menandakan model belum lolos validasi Tahap 5.' })
+            )),
+            h('div', { class: 'tscroll' }, h('table', { class: 'wide' },
+              h('thead', null, h('tr', null, ['Skenario', 'Biaya Acq Baru', 'Hemat / Tambah', 'Lead CS', 'Trafik MP', 'Omzet Acq', 'Omzet MP', 'Omzet CRM', 'MER Baru'].map(function (t) { return h('th', { text: t }); }))),
+              h('tbody', null, matrix.map(function (row) {
+                var isCur = row.pctChange === state.simPct;
+                var tr = h('tr', { style: 'cursor:pointer;' + (isCur ? 'background:color-mix(in srgb,var(--z-highlight) 12%,transparent);font-weight:600' : '') },
+                  h('td', { text: (row.pctChange > 0 ? '+' : '') + row.pctChange + '%' }),
+                  h('td', { text: rpFull(row.budget.projectedCost) }),
+                  h('td', { class: row.budget.costSavings >= 0 ? 'mi-pos' : 'mi-neg', text: row.budget.costSavings >= 0 ? ('Hemat ' + rpShort(row.budget.costSavings)) : ('+' + rpShort(Math.abs(row.budget.costSavings))) }),
+                  h('td', { text: cellOutcome(row.outcomes.lead, true) }),
+                  h('td', { text: cellOutcome(row.outcomes.trafik, true) }),
+                  h('td', { text: cellOutcome(row.outcomes.acqNet, false) }),
+                  h('td', { text: cellOutcome(row.outcomes.mpNet, false) }),
+                  h('td', { text: cellOutcome(row.outcomes.crmNet, false) }),
+                  h('td', { text: row.mer.available && row.mer.projectedMerPct != null ? (f2(row.mer.projectedMerPct) + '% (' + f2(row.mer.projectedRoasX) + 'x)') : 'Terkunci' })
+                );
+                tr.addEventListener('click', function () {
+                  state.simPct = row.pctChange;
+                  slider.value = String(row.pctChange);
+                  refreshSimUI();
+                });
+                return tr;
+              }))
+            ))
+          ));
+        }
+
+        chanSel.addEventListener('change', function (e) {
+          state.simChannel = e.target.value || 'acq';
+          refreshSimUI();
+        });
         slider.addEventListener('input', function () {
           state.simPct = Number(slider.value) || 0;
-          simValLbl.textContent = (state.simPct > 0 ? '+' : '') + state.simPct + '%';
-          simBudgetLbl.textContent = rpFull(Math.round(acqCost * (1 + state.simPct / 100)));
-          simDeltaLbl.textContent = rpFull(Math.round(acqCost * (state.simPct / 100)));
+          refreshSimUI();
         });
+
         r.body.appendChild(h('section', { class: 'panel stack' },
-          h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Simulasi Perubahan Budget Akuisisi (Preview Tahap 6)' }), h('p', { class: 'p-sub', text: 'Baseline periode ' + start + ' s/d ' + end + ' (biaya iklan Akuisisi aktual: ' + rpFull(acqCost) + ').' }))),
-          h('label', { class: 'ev-field' },
-            h('span', null, 'Uji Skenario Perubahan Budget: ', simValLbl),
-            slider
+          h('div', { class: 'p-head' },
+            h('div', null,
+              h('h2', { text: 'Simulator Budget Marketing (Tahap 6)' }),
+              h('p', { class: 'p-sub', text: 'Baseline periode ' + start + ' s/d ' + end + (varScoped ? ' • Filter varian aktif (' + (Z.VAR_NAME[state.variant] || state.variant) + ')' : ' • Semua varian') + '.' })
+            ),
+            h('div', { class: 'mi-ctl' },
+              chanSel,
+              h('label', { style: 'display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer' },
+                mpAdsToggle,
+                h('span', { text: 'Kontrol Iklan Internal MP' })
+              )
+            )
           ),
-          h('div', { class: 'mi-grid3' },
-            cardKv('Skenario Biaya Baru', (state.simPct > 0 ? '+' : '') + state.simPct + '%', [
-              ['Biaya Aktual (' + state.days + ' hari)', rpFull(acqCost)],
-              ['Proyeksi Biaya Skenario', simBudgetLbl],
-              ['Selisih Budget', simDeltaLbl]
-            ]),
-            cardKv('Estimasi Dampak Trafik & MP', 'Menunggu Tahap 5', [
-              ['Perubahan Trafik MP', 'Terkunci (butuh model elastisitas)'],
-              ['Perubahan Omzet MP', 'Terkunci (butuh model elastisitas)'],
-              ['Perubahan Omzet CRM', 'Terkunci (butuh model elastisitas)']
-            ]),
-            cardKv('Syarat Aktivasi Simulator', 'Tahap 5 -> Tahap 6', [
-              ['Model Log-Log / Distributed Lag', 'Belum dibangun (Tahap 5)'],
-              ['Kontrol Pengganggu', 'Payday, tanggal kembar, promo, stok'],
-              ['Cakupan Trafik Toko', (Z.trafficStores ? Z.trafficStores().length : 0) + ' toko ADV terunggah']
-            ])
+          presetHost,
+          h('label', { class: 'ev-field' },
+            h('span', null, 'Ubah Budget Skenario: ', simValLbl, ' (-50% s/d +50%)'),
+            slider
           )
         ));
+        r.body.appendChild(simResultHost);
+        refreshSimUI();
       } else if (state.tab === 'activity') {
         r.eqBox.hidden = true;
         setNotice('Riwayat Aktivitas Marketing terhubung ke KV, sheet "Aktivitas Marketing", dan tab "Aktivitas" pada Zymuno AI Knowledge.', false);

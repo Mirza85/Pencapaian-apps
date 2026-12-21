@@ -4,7 +4,7 @@
 
 ## 1. Current Repository Baseline
 - **Last Codex Commit:** `176e33e414592f9de565ab14680df5a7f7654cb0` (*Separate paid Data Entry revenue and net after returns from Shopee advertising GMV*)
-- **Current Milestone Completed:** **TAHAP 5 — Marketing Elasticity Model (Log-Log & Distributed Lag with Confounders)** (by Antigravity, 2026-12-21)
+- **Current Milestone Completed:** **TAHAP 6 — Interactive Budget Simulator** (by Antigravity, 2026-12-21)
 
 ## 2. Roadmap Progress
 - [x] **TAHAP 1 — Audit dan Penyempurnaan AI Knowledge & Custom Gem**
@@ -12,10 +12,7 @@
 - [x] **TAHAP 3 — Dashboard Marketing Intelligence (7 Submenus)**
 - [x] **TAHAP 4 — Cross-Channel Analytics**
 - [x] **TAHAP 5 — Marketing Elasticity Model**
-- [ ] **TAHAP 6 — Budget Simulator**
-- [ ] **TAHAP 4 — Cross-Channel Analytics (Pearson, Spearman, Lag H+0..H+30, Rolling, Before/After)**
-- [ ] **TAHAP 5 — Marketing Elasticity Model**
-- [ ] **TAHAP 6 — Interactive Budget Simulator**
+- [x] **TAHAP 6 — Interactive Budget Simulator**
 - [ ] **TAHAP 7 — Marketing Mix Modeling (Adstock, Saturation, Optimization)**
 
 ## 3. TAHAP 1 Audit Findings & Changes Applied (2026-12-21)
@@ -85,7 +82,12 @@
 - Controlled confounders dynamically when variance exists: `Tren waktu`, `Day of week`, `Payday` (tgl 25–3), `Tanggal kembar`, `Ramadan & Lebaran` (2026/2027), `Promo marketplace`, `Perubahan harga`, `Gangguan stok`, and `Iklan internal MP` (toggleable in UI; Oct 2026+ period).
 - Enforced validation gate (`n >= 28 && df >= 12 && se != null && adjR2 > 0`) and separated Correlation, Elasticity, and Causal interpretation cards in `frontend/pages/intelligence.js` (`elasticity` submenu; SW cache bumped to `zymuno-apps-v27`).
 
-## 7. Known Constraints & Caveats for Next Developer (TAHAP 6+)
+### TAHAP 6 — Interactive Budget Simulator (`frontend/pages/budget-simulator.js`, `tests/budget-simulator.cjs`)
+- Added `frontend/pages/budget-simulator.js` (`Z.simulator`) computing validated Log-Log scenario projections (`(1 + pct/100)^e` with exact min/max 95% CI bounds) for Lead CS, Pengunjung MP, Est. Omset Real Akuisisi, Omzet Bersih MP, Omzet CRM Dilaporkan, Total Omzet Brand, Internal MER (`%` & `x`), dan Penghematan Biaya.
+- Enforced strict lock gate: any outcome whose Tahap 5 model fails validation (`n >= 28`, `df >= 12`, `Adj R² > 0`) or baseline is missing stays locked with its reason; Total Brand Revenue & MER require all 3 brand revenue models to be validated under `Semua Varian`, otherwise showing a locked notice + `partialRevenue` on validated components only.
+- Upgraded `Budget Simulation` submenu in `frontend/pages/intelligence.js` with preset buttons (`-50%, -30%, -20%, -10%, 0%, +10%, +20%, +30%, +50%`), smooth slider, channel switch (`Akuisisi Full Funnel` vs `Biaya Iklan MP`), interactive Sensitivity Matrix, and `✦ Tanya Custom Gem tentang Skenario Ini` prompt builder (`sw.js` bumped to `zymuno-apps-v28`).
+
+## 7. Known Constraints & Caveats for Next Developer (TAHAP 7+)
 - `Trafik` (`Tinjauan Produk`) currently only has uploads for `Zymuno.id (shopee)`. Any cross-channel model in TAHAP 4–6 must enforce store-scope checks and avoid extrapolating `Zymuno.id` traffic to all 5 stores.
 - `Pesanan API` history starts `2026-12-13` for `Zymuno Official Store` and `2026-12-21` for `Zymuno Fit` / `Zymuno Nusantara`. Shop name `Zymuno Official Store` in Shopee raw rows contains invisible Unicode directional whitespace (`\u200f`/`\u200e`), so store matching should normalize/trim invisible characters when joining across sources.
 - `Akuisisi` sheet starts July 2026, while `CRM` starts `2026-08-01`; `Akuisisi dan CRM` filters `>= 2026-08-01` for aligned comparison.
