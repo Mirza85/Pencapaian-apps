@@ -343,6 +343,10 @@ async function shopeeShopCall(cfg, shop, path, method, params = {}, bodyObj = nu
     throw new Error(`Shopee API (${resp.status}) tidak mengembalikan JSON: ${text.slice(0, 180)}`);
   }
   if (json.error && json.error !== '') {
+    if (cfg.meter) {
+      cfg.meter.api=path.split('/').pop();
+      cfg.meter.code=/^[a-z0-9_.-]{1,60}$/i.test(json.error)?json.error:'api_error';
+    }
     const err = new Error(`Shopee [${json.error}]: ${json.message || 'Request gagal'}`);
     err.shopeeCode = json.error;
     throw err;
@@ -395,6 +399,10 @@ async function shopeeUserCall(cfg, shop, userId, path, method, params = {}, body
     throw new Error(`Shopee API (${resp.status}) tidak mengembalikan JSON: ${text.slice(0, 180)}`);
   }
   if (json.error && json.error !== '') {
+    if (cfg.meter) {
+      cfg.meter.api=path.split('/').pop();
+      cfg.meter.code=/^[a-z0-9_.-]{1,60}$/i.test(json.error)?json.error:'api_error';
+    }
     const err = new Error(`Shopee [${json.error}]: ${json.message || 'Request gagal'}`);
     err.shopeeCode = json.error;
     throw err;
@@ -2153,7 +2161,8 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
         // 2. Product-level campaigns -> classify into GMV Max / Manual Search / Discovery / All
         try {
           const allCampaignIds = [];
-          for (let pageIdx = 0; pageIdx < 3; pageIdx++) {
+          const maxCampaignPages = cfg.meter ? 10 : 3;
+          for (let pageIdx = 0; pageIdx < maxCampaignPages; pageIdx++) {
             const listRes = await shopeeShopCall(
               cfg,
               shop,
@@ -2165,7 +2174,7 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
             batch.forEach((c) => {
               if (c && c.campaign_id) allCampaignIds.push(String(c.campaign_id));
             });
-            if (cfg.meter && listRes.response?.has_next_page && pageIdx===2) throw Error('partial');
+            if (cfg.meter && listRes.response?.has_next_page && pageIdx===maxCampaignPages-1) throw Error('partial');
             if (!listRes.response || !listRes.response.has_next_page || batch.length < 100) break;
           }
 
@@ -2743,7 +2752,10 @@ async function runScheduledJob(env,cfg,job,shops) {
   const result=fn==='orders'?await readAutoOrders(env,cfg,shop,shops,job) :
     await syncShopeeFn(env,cfg,fn,[shop],shops,7);
   if (result.pending) return result;
-  if (result.warnings?.length) throw Error('partial');
+  if (result.warnings?.length) {
+    cfg.meter.stage=fn==='ads' && result.touchedItems.length ? 'campaigns' : fn;
+    throw Error('partial');
+  }
   const records=result.touchedItems.filter(x=>fn!=='ads'||x.date===day);
   if (fn==='ads' && !records.length) throw Error('ads-empty');
   const campaigns=fn==='ads'?mergeCampaignDays(existing,result.touchedCampaigns,day,cfg.meter.seed):[];
@@ -2792,4 +2804,9 @@ async function scheduledShopee(env,time) {
     result={error:reason};
   }
   await clock.finish(token,job.key,{...result,requests:cfg.meter.requests});
+  const status=await clock.status();
+  const recent=status.history.slice(0,12).map(x=>x.fn+' '+x.calls+' '+x.status);
+  console.log({event:'shopee-clock',recent,kind:job.fn,calls:cfg.meter.requests,rows:result.rows||0,
+    night:job.night,stage:cfg.meter.stage,api:cfg.meter.api,code:cfg.meter.code,
+    status:result.error||result.note||(result.pending?'paging':'ok')});
 }
