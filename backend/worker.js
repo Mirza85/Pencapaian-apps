@@ -1405,10 +1405,30 @@ function normalizeShopLabel(s) {
 }
 
 async function readMarketingActivityStore(env) {
-  const raw = await kvGetJson(env, KV_KEYS.MARKETING_ACTIVITIES, { items: [], updatedAt: '' });
-  const items = Array.isArray(raw && raw.items) ? raw.items : [];
+  const raw = await kvGetJson(env, KV_KEYS.MARKETING_ACTIVITIES, null);
+  let items = raw && Array.isArray(raw.items) ? raw.items : [];
+  let updatedAt = String((raw && raw.updatedAt) || '');
+  if ((!raw || (!items.length && !updatedAt)) && env.SHOPEE_SHEET_URL) {
+    try {
+      const url = new URL(env.SHOPEE_SHEET_URL);
+      if (url.protocol === 'https:' && url.hostname === 'script.google.com') {
+        const resp = await fetch(url.href, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          signal: AbortSignal.timeout(12000),
+          body: JSON.stringify({ action: 'getMarketingActivities', apiKey: env.SHOPEE_SHEET_KEY || '', payload: {} }),
+        });
+        const body = resp.ok ? await resp.json().catch(() => null) : null;
+        if (body && body.ok && Array.isArray(body.items) && body.items.length) {
+          items = body.items;
+          updatedAt = new Date().toISOString();
+          await kvPutJson(env, KV_KEYS.MARKETING_ACTIVITIES, { items, updatedAt });
+        }
+      }
+    } catch {}
+  }
   items.sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || '')) || String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
-  return { items, updatedAt: String((raw && raw.updatedAt) || '') };
+  return { items, updatedAt };
 }
 
 function normalizeMarketingActivity(raw, session, existing) {
