@@ -103,6 +103,7 @@ export class ShopeeClock extends DurableObject {
     s.stats.requests+=result.requests||0;
     s.stats.rows+=result.rows||0;
     if (result.pending) {
+      delete j.sheet;
       j.pending=result.pending;
       j.due=now;
       j.attempts=0;

@@ -94,3 +94,28 @@ test('valid refunds survive unavailable failed delivery scan',async()=>{
   assert.equal(f.sheets.at(-1).records[0].category,'refund');
   assert.match((await f.obj.status()).history[0].status,/gagal kirim/);
 });
+test('delivery cursor survives Sheets retry and does not repeat the refund query',async()=>{
+  const f=fixture();
+  await f.run('00:00');await f.run('00:01');
+  const original=f.context.shopeeShopCall, scans=[];
+  let refunds=0;
+  f.context.shopeeShopCall=async(cfg,shop,path,method,params)=>{
+    if(path.endsWith('get_return_list')){
+      refunds++;
+      return {response:{return:[{return_sn:'r2',status:'REFUND_PAID',refund_amount:200}]}};
+    }
+    if(path.endsWith('get_order_list')){
+      scans.push(params);
+      return {response:{order_list:[{order_sn:'x',order_status:'SHIPPED'}],more:scans.length<16,next_cursor:String(scans.length)}};
+    }
+    return original(cfg,shop,path,method,params);
+  };
+  f.context.brokenSheet=true;await f.run('00:02');
+  f.context.brokenSheet=false;await f.run('00:06');
+  assert.equal(scans.length,15);
+  await f.run('00:07');
+  assert.equal(refunds,1);
+  assert.equal(scans[15].cursor,'15');
+  assert.equal(scans[15].time_to,scans[0].time_to);
+  assert.equal((await f.obj.status()).history[0].status,'Tidak ada perubahan');
+});

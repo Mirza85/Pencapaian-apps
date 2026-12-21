@@ -1751,9 +1751,10 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
       shop = await ensureValidShopToken(env, cfg, rawShop, allShops);
       if (fn === 'returns') {
         const seenRtn = new Map();
-        const returnOrderSns = new Set();
+        const resume = cfg.meter?.delivery;
+        const returnOrderSns = new Set(resume?.exclude || []);
         const chunkSec = 14 * 86400;
-        let winEnd = nowSec;
+        let winEnd = resume ? fromSec : nowSec;
         while (winEnd > fromSec && canCall()) {
           const winStart = Math.max(fromSec, winEnd - chunkSec);
           let pageNo = 0;
@@ -1853,14 +1854,14 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
         });
 
         // 2) Prioritas kedua: tarik pesanan berstatus TO_RETURN (Pengiriman Gagal aktif kembali ke seller)
-        const orderScanEnd = nowSec;
-        const orderScanStart = Math.max(fromSec, nowSec - Math.min(days, 30) * 86400);
+        const orderScanEnd = resume?.end || nowSec;
+        const orderScanStart = resume?.start || Math.max(fromSec, nowSec - Math.min(days, 30) * 86400);
         const failedOrderSns = [];
         const scanOrderStatus = async (statusCode, maxPages) => {
           let wEnd = orderScanEnd;
           while (wEnd > orderScanStart && canCall()) {
             const wStart = Math.max(orderScanStart, wEnd - chunkSec);
-            let cursor = '';
+            let cursor = resume?.cursor || '';
             let pageLoop = 0;
             while (pageLoop < maxPages && canCall()) {
               const oRes = await countedShopCall(shop, '/api/v2/order/get_order_list', 'GET', {
@@ -1881,7 +1882,17 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
                   failedOrderSns.push(osn);
                 }
               });
-              if (cfg.meter && resp.more && (!resp.next_cursor || pageLoop>=maxPages-1)) throw Error('partial');
+              if (cfg.meter && resp.more) {
+                if (!resp.next_cursor || resp.next_cursor===cursor || !oList.length) throw Error('partial');
+                if (pageLoop>=maxPages-1) {
+                  const batches=(resume?.batches || 0)+1;
+                  if (batches>=12) throw Error('partial');
+                  cfg.meter.nextDelivery={day:cfg.meter.day,delivery:{
+                    start:wStart,end:wEnd,cursor:String(resp.next_cursor),exclude:[...returnOrderSns],batches
+                  }};
+                  return;
+                }
+              }
               if (!resp.more || !resp.next_cursor || (!cfg.meter && oList.length < 100)) break;
               cursor = String(resp.next_cursor);
               pageLoop++;
@@ -1893,7 +1904,7 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
         if (cfg.meter) {
           // One update window covers both statuses, including those rejected as API filters.
           try {
-            await scanOrderStatus(null, 30);
+            await scanOrderStatus(null, 15);
           } catch {
             cfg.meter.deliveryIncomplete = true;
           }
@@ -2742,7 +2753,7 @@ async function retryMirror(env,job) {
   }
   const campaigns=job.fn==='ads'?await kvGetJson(env,archiveCampaignKey(job.id,job.day.slice(0,7)),[]):[];
   await mirrorScheduled(env,job.fn,rows,campaigns);
-  return {note:'Sheets diperbarui dari KV'};
+  return {note:'Sheets diperbarui dari KV',pending:job.sheet.pending};
 }
 
 async function runScheduledJob(env,cfg,job,shops) {
@@ -2754,6 +2765,7 @@ async function runScheduledJob(env,cfg,job,shops) {
   const existing=fn==='ads'?await kvGetJson(env,archiveCampaignKey(id,month),[]):[];
   const now=Math.floor(Date.now()/1000);
   cfg.meter.day=day;
+  cfg.meter.delivery=job.pending?.delivery;
   cfg.meter.seed=fn==='ads' && !existing.some(c=>c.days);
   // Late events overlap the previous return window by 10 minutes.
   cfg.meter.since=fn==='ads'?Date.parse((cfg.meter.seed?day.slice(0,8)+'01':day)+'T00:00:00+07:00')/1000 :
@@ -2783,13 +2795,14 @@ async function runScheduledJob(env,cfg,job,shops) {
     changes.push(r);
     (ids[ym] ||= []).push(r.id);
   }
-  if (!changes.length) return {note:'Tidak ada perubahan'};
+  const pending=cfg.meter.nextDelivery;
+  if (!changes.length) return {note:'Tidak ada perubahan',pending};
   await upsertArchiveBatch(env,fn,changes,campaigns);
   try {
     await mirrorScheduled(env,fn,changes,campaigns);
-    return {rows:changes.length,note:'KV + Sheets'};
+    return {rows:changes.length,note:'KV + Sheets',pending};
   } catch {
-    return {rows:changes.length,error:'KV tersimpan · ulang Sheets',sheet:{day,ids}};
+    return {rows:changes.length,error:'KV tersimpan · ulang Sheets',sheet:{day,ids,pending}};
   }
 }
 
