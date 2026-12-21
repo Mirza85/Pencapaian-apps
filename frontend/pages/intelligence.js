@@ -10,6 +10,7 @@
     ['lag', 'Correlation & Lag'],
     ['elasticity', 'Elasticity Model'],
     ['sim', 'Budget Simulation'],
+    ['mmm', 'Marketing Mix (MMM)'],
     ['activity', 'Marketing Activity'],
     ['ai', 'AI Center']
   ];
@@ -61,7 +62,7 @@
   var intelligencePage = (function () {
     var pg = { id: 'intelligence', nav: 'intelligence', r: {}, redraws: [] };
     pg.el = h('section', { class: 'page', 'data-page': 'intelligence', hidden: true });
-    var state = { tab: 'summary', days: 30, variant: 'total', trafficShop: 'all', simPct: -10, simChannel: 'acq', eqMetric: 'mpNet', baActId: '', baWin: 7, corrPair: 'acqCost_traf', rollWin: 14, rollLag: 0, controlMpAds: true, activities: [], actLoaded: false, actErr: '' };
+    var state = { tab: 'summary', days: 30, variant: 'total', trafficShop: 'all', simPct: -10, simChannel: 'acq', mmmBudgetPct: 0, mmmIncludeMpAds: true, eqMetric: 'mpNet', baActId: '', baWin: 7, corrPair: 'acqCost_traf', rollWin: 14, rollLag: 0, controlMpAds: true, activities: [], actLoaded: false, actErr: '' };
 
     pageShell(pg, 'Marketing Intelligence', {
       month: false, basis: false,
@@ -170,7 +171,7 @@
       r.content.hidden = false;
       r.error.hidden = true;
       r.empty.hidden = true;
-      r.sub.textContent = 'Workspace analitik lintas divisi (Tahap 3–6) — acuan KPI resmi Data Entry, elastisitas terkontrol, dan simulator budget tervalidasi.';
+      r.sub.textContent = 'Workspace analitik lintas divisi (Tahap 3–7) — acuan KPI resmi Data Entry, elastisitas, simulator, dan Marketing Mix Modeling.';
       if (forceAct) ensureActivities();
       else if (!state.actLoaded) ensureActivities();
       populateTrafficShops();
@@ -1060,6 +1061,236 @@
         ));
         r.body.appendChild(simResultHost);
         refreshSimUI();
+      } else if (state.tab === 'mmm') {
+        r.eqBox.hidden = true;
+        var M7 = Z.mmm;
+        if (!M7) {
+          setNotice('Modul Marketing Mix Modeling (Tahap 7) belum termuat.', true);
+          return;
+        }
+        setNotice('Marketing Mix Modeling (Tahap 7): memodelkan Adstock (efek bawaan antar hari), Saturasi Hill (Diminishing Returns), Incrementality non-negatif, kontrol Seasonality, Cross-Channel Halo, Time-Series Holdout Validation (tanpa acak), dan Optimasi Budget dalam batas [0,5x..1,8x].', false);
+
+        var mmmRes = M7.runFullMMM(Z.DATA, {
+          today: today,
+          trafficShop: state.trafficShop,
+          activities: state.activities,
+          includeMpAds: state.mmmIncludeMpAds,
+          budgetMultiplier: 1 + (state.mmmBudgetPct || 0) / 100
+        });
+        if (!mmmRes) {
+          r.body.appendChild(h('section', { class: 'panel stack' }, h('h2', { text: 'MMM Belum Tersedia' }), h('p', { class: 'p-sub', text: 'Data Entry belum termuat.' })));
+          return;
+        }
+
+        var bMmm = mmmRes.brandMMM || {};
+        var mpAdsMmmChk = h('input', { type: 'checkbox', checked: !!state.mmmIncludeMpAds });
+        mpAdsMmmChk.addEventListener('change', function () { state.mmmIncludeMpAds = !!mpAdsMmmChk.checked; renderAll(); });
+
+        r.body.appendChild(h('section', { class: 'panel stack' },
+          h('div', { class: 'p-head' },
+            h('div', null,
+              h('h2', { text: 'Marketing Mix Modeling & Kelayakan Data (Tahap 7)' }),
+              h('p', { class: 'p-sub', text: 'Histori selaras: ' + f0(mmmRes.n) + ' hari kalender (total selaras Acq+MP+CRM: ' + f0(mmmRes.fullAlignedDays) + ' hari, rincian iklan MP: ' + f0(mmmRes.mpAdsCoveredDays) + ' hari).' })
+            ),
+            h('label', { style: 'display:inline-flex;align-items:center;gap:8px;font-size:13px;cursor:pointer' },
+              mpAdsMmmChk,
+              h('span', { text: 'Sertakan Kanal Iklan MP (3 Kanal, Okt 2026+)' })
+            )
+          ),
+          (!bMmm || !bMmm.n || bMmm.n < 60)
+            ? h('p', { class: 'mi-warn', text: (bMmm && bMmm.reason) || 'Histori selaras belum mencapai minimal 60 hari untuk Time-Series Validation MMM.' })
+            : h('div', { class: 'mi-grid3' },
+              cardKv('1. Time-Series Validation', bMmm.validated ? 'LOLOS OOS' : 'TERKUNCI', [
+                ['Split Kronologis', bMmm.trainN + ' train / ' + bMmm.holdoutN + ' holdout'],
+                ['Periode Holdout', bMmm.holdoutRange[0] + ' s/d ' + bMmm.holdoutRange[1]],
+                ['Train R² / MAPE', (bMmm.metrics.train.r2 != null ? bMmm.metrics.train.r2 : '–') + ' / ' + (bMmm.metrics.train.mape != null ? bMmm.metrics.train.mape + '%' : '–')],
+                ['Holdout OOS R²', bMmm.metrics.holdout.r2 == null ? '–' : String(bMmm.metrics.holdout.r2)],
+                ['Holdout OOS MAPE', bMmm.metrics.holdout.mape == null ? '–' : bMmm.metrics.holdout.mape + '%'],
+                ['Holdout OOS RMSE', bMmm.metrics.holdout.rmse == null ? '–' : rpShort(bMmm.metrics.holdout.rmse)]
+              ]),
+              cardKv('2. Dekomposisi Incrementality', bMmm.decomposition.paidSharePct + '% Paid', [
+                ['Total Omzet Brand (' + bMmm.n + 'h)', rpFull(bMmm.decomposition.totalActual)],
+                ['Baseline (Organik & Musiman)', rpFull(bMmm.decomposition.baselineRevenue) + ' (' + bMmm.decomposition.baselineSharePct + '%)'],
+                ['Kontribusi Berbayar (MMM)', rpFull(bMmm.decomposition.totalPaidRevenue) + ' (' + bMmm.decomposition.paidSharePct + '%)'],
+                ['Rentang Tanggal', bMmm.dateRange[0] + ' s/d ' + bMmm.dateRange[1]]
+              ]),
+              cardKv('3. Seasonality & Keterbatasan', bMmm.seasonalityControls.length + ' Kontrol', [
+                ['Kontrol Musiman Aktif', bMmm.seasonalityControls.join(', ')],
+                ['Cakupan Model', bMmm.scopeNote],
+                ['Keterbatasan', bMmm.reason || 'Stok harian belum tersedia sebagai seri terpisah; hasil tetap bersifat estimasi model observasional.']
+              ])
+            )
+        ));
+
+        if (bMmm && bMmm.channels && bMmm.channels.length) {
+          // Visual Incrementality Share bar
+          var dec = bMmm.decomposition;
+          var chCols = ['var(--c-ak)', 'var(--c-iklan)', 'var(--c-crm)'];
+          r.body.appendChild(h('section', { class: 'panel stack' },
+            h('div', { class: 'p-head' }, h('div', null,
+              h('h2', { text: 'Adstock, Saturasi & Diminishing Returns per Kanal' }),
+              h('p', { class: 'p-sub', text: 'Half-life menunjukkan berapa hari efek iklan bertahan separuhnya; Saturasi menunjukkan seberapa dekat belanja harian terhadap titik jenuh (100%).' })
+            )),
+            h('div', { style: 'display:flex;height:14px;border-radius:999px;overflow:hidden;border:1px solid var(--line);background:var(--sunk)' },
+              [h('div', { style: 'width:' + Math.max(0, dec.baselineSharePct) + '%;background:var(--ink-3)', title: 'Baseline Organik/Musiman: ' + dec.baselineSharePct + '%' })]
+                .concat(bMmm.channels.map(function (c, i) {
+                  return h('div', { style: 'width:' + Math.max(0, c.incrementalitySharePct) + '%;background:' + chCols[i % chCols.length], title: c.label + ': ' + c.incrementalitySharePct + '%' });
+                }))
+            ),
+            h('div', { class: 'mi-ctl', style: 'font-size:12px' },
+              [h('span', { text: '■ Baseline Organik/Musiman (' + dec.baselineSharePct + '%)' })]
+                .concat(bMmm.channels.map(function (c, i) {
+                  return h('span', { style: 'color:' + chCols[i % chCols.length] + ';font-weight:600', text: '■ ' + c.label + ' (' + c.incrementalitySharePct + '%)' });
+                }))
+            ),
+            h('div', { class: 'tscroll' }, h('table', { class: 'wide' },
+              h('thead', null, h('tr', null, ['Kanal', 'Rata² / Hari', 'Total Belanja', 'Adstock (θ / Half-Life)', 'Saturasi Saat Ini', 'Avg ROAS', 'Marginal ROAS', 'Inkremental Omzet'].map(function (t) { return h('th', { text: t }); }))),
+              h('tbody', null, bMmm.channels.map(function (c) {
+                return h('tr', null,
+                  h('td', null, h('b', { text: c.label }), h('span', { class: 'sp-sku-meta', text: 'Hill α=' + c.alpha + ' • K=' + rpShort(c.halfSaturationK) })),
+                  h('td', { text: rpFull(c.avgDailySpend) }),
+                  h('td', { text: rpShort(c.totalSpend) }),
+                  h('td', { text: 'θ=' + c.theta + ' (' + c.halfLifeDays + ' hari)' }),
+                  h('td', null, h('span', { class: 'mi-bar' }, h('i', { style: 'width:' + Math.min(100, c.saturationPct) + '%' })), h('b', { text: c.saturationPct + '%' })),
+                  h('td', { text: c.avgRoas + 'x' }),
+                  h('td', null, h('b', { class: c.marginalRoas >= 1 ? 'mi-pos' : 'mi-warn', text: c.marginalRoas + 'x' })),
+                  h('td', { text: rpShort(c.incrementalRevenue) + ' (' + c.incrementalitySharePct + '%)' })
+                );
+              }))
+            ))
+          ));
+
+          // Diminishing Returns Curve Table (0.5x .. 1.8x)
+          var activeCurves = bMmm.channels.filter(function (c) { return c.beta > 0 && c.curve && c.curve.length; });
+          if (activeCurves.length) {
+            r.body.appendChild(h('section', { class: 'panel stack' },
+              h('div', { class: 'p-head' }, h('div', null,
+                h('h2', { text: 'Kurva Diminishing Returns (0,5x s/d 1,8x Belanja Harian)' }),
+                h('p', { class: 'p-sub', text: 'Memperlihatkan bagaimana Marginal ROAS (tambahan omzet per Rp1 tambahan) menurun seiring meningkatnya saturasi belanja.' })
+              )),
+              h('div', { class: 'mi-grid3' }, activeCurves.map(function (c) {
+                return h('div', { class: 'mi-card' },
+                  h('div', { class: 'mi-card-head' }, h('b', { text: c.label }), h('span', { class: 'mi-pill', text: 'Saturasi 1x: ' + c.saturationPct + '%' })),
+                  h('div', { class: 'tscroll' }, h('table', { class: 'wide' },
+                    h('thead', null, h('tr', null, ['Skala', 'Belanja/Hari', 'Saturasi', 'mROAS'].map(function (t) { return h('th', { text: t }); }))),
+                    h('tbody', null, c.curve.map(function (pt) {
+                      return h('tr', { style: pt.mult === 1 ? 'font-weight:700;background:color-mix(in srgb,var(--z-highlight) 10%,transparent)' : '' },
+                        h('td', { text: pt.mult + 'x' }),
+                        h('td', { text: rpShort(pt.dailySpend) }),
+                        h('td', { text: pt.saturationPct + '%' }),
+                        h('td', { text: pt.marginalRoas + 'x' })
+                      );
+                    }))
+                  ))
+                );
+              }))
+            ));
+          }
+
+          // Cross-Channel Halo Effects
+          var haloList = [mmmRes.mpHaloMMM, mmmRes.crmHaloMMM].filter(Boolean);
+          r.body.appendChild(h('section', { class: 'panel stack' },
+            h('div', { class: 'p-head' }, h('div', null,
+              h('h2', { text: 'Cross-Channel Effects (Efek Silang Lintas Divisi)' }),
+              h('p', { class: 'p-sub', text: 'Estimasi MMM terpisah pada Omzet Bersih Marketplace dan Omzet CRM untuk mengukur efek halo Akuisisi (terkontrol seasonality & ads internal MP).' })
+            )),
+            h('div', { class: 'tscroll' }, h('table', { class: 'wide' },
+              h('thead', null, h('tr', null, ['Outcome Divisi', 'OOS R²', 'OOS MAPE', 'Baseline Organik/Musiman', 'Efek Kanal Berbayar', 'Status'].map(function (t) { return h('th', { text: t }); }))),
+              h('tbody', null, haloList.map(function (hm) {
+                var paidTxt = (hm.channels || []).map(function (c) {
+                  return c.label + ': ' + rpShort(c.incrementalRevenue) + ' (' + c.incrementalitySharePct + '%, θ=' + c.theta + ')';
+                }).join(' • ') || '–';
+                return h('tr', null,
+                  h('td', null, h('b', { text: hm.outcomeLabel }), h('span', { class: 'sp-sku-meta', text: hm.scopeNote || '' })),
+                  h('td', { text: (hm.metrics && hm.metrics.holdout.r2 != null) ? String(hm.metrics.holdout.r2) : '–' }),
+                  h('td', { text: (hm.metrics && hm.metrics.holdout.mape != null) ? hm.metrics.holdout.mape + '%' : '–' }),
+                  h('td', { text: hm.decomposition ? (rpShort(hm.decomposition.baselineRevenue) + ' (' + hm.decomposition.baselineSharePct + '%)') : '–' }),
+                  h('td', { text: paidTxt }),
+                  h('td', null, h('span', { class: hm.validated ? 'mi-pos' : 'mi-warn', text: hm.validated ? 'Lolos OOS' : ('Terkunci: ' + (hm.reason || 'OOS R² <= 0')) }))
+                );
+              }))
+            ))
+          ));
+
+          // Budget Optimization Panel
+          var optSlider = h('input', { type: 'range', class: 'mi-slider', min: '-30', max: '30', step: '5', value: String(state.mmmBudgetPct || 0), 'aria-label': 'Total budget pengubah MMM' });
+          var optPctLbl = h('b', { text: (state.mmmBudgetPct > 0 ? '+' : '') + (state.mmmBudgetPct || 0) + '%' });
+          var optHost = h('div', { class: 'stack' });
+
+          function renderOptHost() {
+            optPctLbl.textContent = (state.mmmBudgetPct > 0 ? '+' : '') + (state.mmmBudgetPct || 0) + '%';
+            clear(optHost);
+            var opt = M7.optimizeBudget(bMmm, 1 + (state.mmmBudgetPct || 0) / 100);
+            if (!opt.available) {
+              optHost.appendChild(h('p', { class: 'mi-warn', text: 'Optimasi Budget dikunci: ' + opt.reason }));
+              return;
+            }
+            optHost.appendChild(h('div', { class: 'mi-grid3' },
+              cardKv('Target Total Budget (' + bMmm.n + ' hari)', (state.mmmBudgetPct > 0 ? '+' : '') + state.mmmBudgetPct + '%', [
+                ['Total Budget Historis', rpFull(opt.currentPeriodBudget)],
+                ['Target Total Budget Baru', rpFull(opt.targetPeriodBudget)]
+              ]),
+              cardKv('Estimasi Dampak Omzet Brand', (opt.revenueUpliftPct >= 0 ? '+' : '') + f2(opt.revenueUpliftPct) + '%', [
+                ['Omzet Model Saat Ini', rpFull(opt.currentPredictedRevenue)],
+                ['Omzet Setelah Realokasi', rpFull(opt.optimizedPredictedRevenue)],
+                ['Selisih Omzet (Uplift)', (opt.revenueUpliftRp >= 0 ? '+' : '-') + rpFull(Math.abs(opt.revenueUpliftRp))]
+              ]),
+              h('div', { class: 'mi-card' },
+                h('div', { class: 'mi-card-head' }, h('b', { text: 'Aturan Keamanan Optimasi' }), h('span', { class: 'mi-pill', text: '[0,5x .. 1,8x]' })),
+                h('p', { class: 'p-sub', style: 'margin:0', text: opt.boundsNote }),
+                h('button', {
+                  type: 'button', class: 'btn sp-btn-pri',
+                  onclick: function () {
+                    if (typeof Z.openAI !== 'function') return;
+                    var lines = [
+                      'Hasil Marketing Mix Modeling (Tahap 7) pada ' + bMmm.dateRange[0] + ' s/d ' + bMmm.dateRange[1] + ' (n=' + bMmm.n + ', OOS R²=' + bMmm.metrics.holdout.r2 + ', OOS MAPE=' + bMmm.metrics.holdout.mape + '%):',
+                      '- Baseline Organik/Musiman: ' + bMmm.decomposition.baselineSharePct + '% | Paid MMM: ' + bMmm.decomposition.paidSharePct + '%',
+                      '- Optimasi Budget (' + (state.mmmBudgetPct > 0 ? '+' : '') + state.mmmBudgetPct + '%): proyeksi uplift ' + (opt.revenueUpliftPct >= 0 ? '+' : '') + f2(opt.revenueUpliftPct) + '% (' + rpFull(opt.revenueUpliftRp) + ').'
+                    ].concat(opt.channels.map(function (ch) {
+                      return '- ' + ch.label + ': dari ' + rpShort(ch.currentPeriodSpend) + ' (' + ch.currentSharePct + '%, mROAS ' + ch.currentMarginalRoas + 'x) -> rekomendasi ' + rpShort(ch.recommendedPeriodSpend) + ' (' + ch.recommendedSharePct + '%, mROAS ' + ch.recommendedMarginalRoas + 'x, ubah ' + (ch.changePct >= 0 ? '+' : '') + ch.changePct + '%).';
+                    }));
+                    Z.openAI('chat', 'all', '', bMmm.dateRange).then(function () {
+                      var ta = document.querySelector('#ai-desk textarea');
+                      if (ta) { ta.value = lines.join('\n') + '\n\nEvaluasi rekomendasi realokasi ini bersama risiko operasional dan batasannya.'; ta.dispatchEvent(new Event('input')); ta.focus(); }
+                    });
+                  }
+                }, '✦ Konsultasi Hasil MMM ke Custom Gem')
+              )
+            ));
+            optHost.appendChild(h('div', { class: 'tscroll' }, h('table', { class: 'wide' },
+              h('thead', null, h('tr', null, ['Kanal', 'Belanja Saat Ini (Porsi)', 'Rekomendasi Optimal (Porsi)', 'Perubahan', 'mROAS Awal -> Optimal', 'Saturasi Awal -> Optimal', 'Delta Omzet'].map(function (t) { return h('th', { text: t }); }))),
+              h('tbody', null, opt.channels.map(function (c) {
+                return h('tr', null,
+                  h('td', { text: c.label }),
+                  h('td', { text: rpShort(c.currentPeriodSpend) + ' (' + c.currentSharePct + '%)' }),
+                  h('td', null, h('b', { text: rpShort(c.recommendedPeriodSpend) + ' (' + c.recommendedSharePct + '%)' })),
+                  h('td', null, h('span', { class: c.changePct >= 0 ? 'mi-pos' : 'mi-neg', text: (c.changePct >= 0 ? '+' : '') + c.changePct + '%' })),
+                  h('td', { text: c.currentMarginalRoas + 'x -> ' + c.recommendedMarginalRoas + 'x' }),
+                  h('td', { text: c.currentSaturationPct + '% -> ' + c.recommendedSaturationPct + '%' }),
+                  h('td', { text: (c.expectedIncrementalRevDelta >= 0 ? '+' : '-') + rpShort(Math.abs(c.expectedIncrementalRevDelta)) })
+                );
+              }))
+            )));
+          }
+
+          optSlider.addEventListener('input', function () {
+            state.mmmBudgetPct = Number(optSlider.value) || 0;
+            renderOptHost();
+          });
+
+          r.body.appendChild(h('section', { class: 'panel stack' },
+            h('div', { class: 'p-head' }, h('div', null,
+              h('h2', { text: 'Optimasi Alokasi Budget Berbasis Marginal ROAS' }),
+              h('p', { class: 'p-sub', text: 'Menyeimbangkan kembali alokasi ke kanal dengan mROAS lebih tinggi dan saturasi lebih rendah, dibatasi pada rentang [0,5x .. 1,8x].' })
+            )),
+            h('label', { class: 'ev-field' },
+              h('span', null, 'Uji Total Budget Gabungan: ', optPctLbl, ' (-30% s/d +30% dari historis)'),
+              optSlider
+            ),
+            optHost
+          ));
+          renderOptHost();
+        }
       } else if (state.tab === 'activity') {
         r.eqBox.hidden = true;
         setNotice('Riwayat Aktivitas Marketing terhubung ke KV, sheet "Aktivitas Marketing", dan tab "Aktivitas" pada Zymuno AI Knowledge.', false);

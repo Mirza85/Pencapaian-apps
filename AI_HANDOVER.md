@@ -4,7 +4,7 @@
 
 ## 1. Current Repository Baseline
 - **Last Codex Commit:** `176e33e414592f9de565ab14680df5a7f7654cb0` (*Separate paid Data Entry revenue and net after returns from Shopee advertising GMV*)
-- **Current Milestone Completed:** **TAHAP 6 — Interactive Budget Simulator** (by Antigravity, 2026-12-21)
+- **Current Milestone Completed:** **TAHAP 7 — Marketing Mix Modeling (Adstock, Saturation, Diminishing Returns, Cross-Channel, Optimization & Time-Series Validation)** (by Antigravity, 2026-12-21)
 
 ## 2. Roadmap Progress
 - [x] **TAHAP 1 — Audit dan Penyempurnaan AI Knowledge & Custom Gem**
@@ -13,7 +13,7 @@
 - [x] **TAHAP 4 — Cross-Channel Analytics**
 - [x] **TAHAP 5 — Marketing Elasticity Model**
 - [x] **TAHAP 6 — Interactive Budget Simulator**
-- [ ] **TAHAP 7 — Marketing Mix Modeling (Adstock, Saturation, Optimization)**
+- [x] **TAHAP 7 — Marketing Mix Modeling (Adstock, Saturation, Optimization)**
 
 ## 3. TAHAP 1 Audit Findings & Changes Applied (2026-12-21)
 ### Live Spreadsheet `Zymuno AI Knowledge` (`14aOoOdW7Ut8jUmWyglC3Mt9wwm7NpWNz-kE6xsOsB_Y`)
@@ -87,7 +87,11 @@
 - Enforced strict lock gate: any outcome whose Tahap 5 model fails validation (`n >= 28`, `df >= 12`, `Adj R² > 0`) or baseline is missing stays locked with its reason; Total Brand Revenue & MER require all 3 brand revenue models to be validated under `Semua Varian`, otherwise showing a locked notice + `partialRevenue` on validated components only.
 - Upgraded `Budget Simulation` submenu in `frontend/pages/intelligence.js` with preset buttons (`-50%, -30%, -20%, -10%, 0%, +10%, +20%, +30%, +50%`), smooth slider, channel switch (`Akuisisi Full Funnel` vs `Biaya Iklan MP`), interactive Sensitivity Matrix, and `✦ Tanya Custom Gem tentang Skenario Ini` prompt builder (`sw.js` bumped to `zymuno-apps-v28`).
 
-## 7. Known Constraints & Caveats for Next Developer (TAHAP 7+)
+### TAHAP 7 — Marketing Mix Modeling (`frontend/pages/mmm-model.js`, `tests/mmm-model.cjs`)
+- Added `frontend/pages/mmm-model.js` (`Z.mmm`) implementing normalized warm-start `geometricAdstock`, Hill diminishing-returns saturation (`hillResponse`, `hillMarginalDerivative`), non-negative channel Ridge OLS (`fitChannelMMM`), chronological train/holdout time-series validation (min `60` days & `14+` holdout days, rejecting models where `OOS R² <= 0` or channel signal is flat), cross-channel halo fits (`Total Brand`, `Marketplace`, `CRM`), and bounded marginal-ROAS `optimizeBudget` (`[0.5x .. 1.8x]`).
+- Added **`Marketing Mix (MMM)`** submenu in `frontend/pages/intelligence.js` with 3-channel vs 2-channel toggle (`Iklan MP Okt 2026+`), OOS Time-Series Validation cards, Incrementality decomposition bar & table (θ, half-life, saturasi %, Avg ROAS, Marginal ROAS), Diminishing Returns table (`0.5x..1.8x`), Cross-Channel Effects table, interactive Budget Optimization panel (`-30%..+30%`), and Custom Gem handoff (`sw.js` bumped to `zymuno-apps-v29`).
+
+## 7. Known Constraints & Caveats for Next Developer (Post-TAHAP 7 Maintenance)
 - `Trafik` (`Tinjauan Produk`) currently only has uploads for `Zymuno.id (shopee)`. Any cross-channel model in TAHAP 4–6 must enforce store-scope checks and avoid extrapolating `Zymuno.id` traffic to all 5 stores.
 - `Pesanan API` history starts `2026-12-13` for `Zymuno Official Store` and `2026-12-21` for `Zymuno Fit` / `Zymuno Nusantara`. Shop name `Zymuno Official Store` in Shopee raw rows contains invisible Unicode directional whitespace (`\u200f`/`\u200e`), so store matching should normalize/trim invisible characters when joining across sources.
 - `Akuisisi` sheet starts July 2026, while `CRM` starts `2026-08-01`; `Akuisisi dan CRM` filters `>= 2026-08-01` for aligned comparison.
