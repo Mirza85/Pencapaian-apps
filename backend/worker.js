@@ -459,11 +459,21 @@ async function handleGemini(request,env) {
   if(raw.length>5000)return jsonRes({ok:false,error:'Permintaan terlalu panjang.'},400);
   const b=JSON.parse(raw);
   const desk=env.AI_DESK.getByName('team');
-  let report;
   const shops=(await kvGetJson(env,KV_KEYS.SHOPS,[])).map(x=>({id:String(x.shop_id),name:x.shop_name||String(x.shop_id)}));
-  if(b.action==='chat'){
+  const knowledge='https://docs.google.com/spreadsheets/d/14aOoOdW7Ut8jUmWyglC3Mt9wwm7NpWNz-kE6xsOsB_Y';
+  if(b.action==='center'){
+    const index=await getArchiveIndex(env);
+    const p=await desk.run(user,[],{action:'status'});
+    return jsonRes({ok:true,knowledge,shops,admin:user.admin,personal:p.me.connected,workspace:user.admin&&p.workspace,
+      updated:Object.fromEntries(['orders','ads','returns'].map(k=>[k,index.lastSyncByFn?.[k]||null]))});
+  }
+  if(b.action==='remove'||b.action==='clear'){
+    const result=await desk.run(user,[],b);
+    return jsonRes(result,result.ok?200:403);
+  }
+  if(b.action==='brief'){
     const error=error=>jsonRes({ok:false,error},400);
-    if(typeof b.question!=='string'||!b.question.trim()||b.question.length>1200)return error('Pertanyaan maksimal 1.200 karakter.');
+
     const valid=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().startsWith(d);
     const today=new Date(Date.now()+25200000).toISOString().slice(0,10);
     if(!valid(b.start)||!valid(b.end)||b.start>b.end||b.end>today||Date.parse(b.end)-Date.parse(b.start)>30*86400000)
@@ -471,7 +481,7 @@ async function handleGemini(request,env) {
     const selected=shops.filter(x=>b.shop==='all'||b.shop===x.id);
     if(!selected.length)return error('Toko tidak tersedia.');
     const months=[...new Set([b.start.slice(0,7),b.end.slice(0,7),new Date(Math.min(Date.parse(b.end),Date.parse(b.start)+86400000*15)).toISOString().slice(0,7)])];
-    const daily=[];
+    const daily=[],campaigns=[];
     for(const shop of selected){
       const dates=new Map();
       for(const fn of ['orders','ads','returns']){
@@ -500,14 +510,29 @@ async function handleGemini(request,env) {
         }
       }
       daily.push(...dates.values());
+      const totals=new Map();
+      for(const ym of months){
+        const ads=await kvGetJson(env,archiveCampaignKey(shop.id,ym),[]);
+        for(const ad of ads){
+          if(!ad.campaign_id)continue;
+          for(const [date,metrics] of Object.entries(ad.days||{})){
+            if(!valid(date)||date<b.start||date>b.end||!Array.isArray(metrics))continue;
+            const item=totals.get(ad.campaign_id)||{toko:shop.name,kampanye:String(ad.ad_name||ad.category||'Iklan').slice(0,100),biaya:0,gmvLuas:0,klik:0,hari:0};
+            item.biaya+=Number(metrics[0])||0;
+            item.gmvLuas+=Number(metrics[1])||0;
+            item.klik+=Number(metrics[4])||0;
+            item.hari++;
+            totals.set(ad.campaign_id,item);
+          }
+        }
+      }
+      campaigns.push(...[...totals.values()].filter(x=>x.biaya>0).sort((a,b)=>b.biaya-a.biaya).slice(0,5));
     }
     if(!daily.length)return error('Tidak ada arsip untuk periode ini. Coba tanggal lain.');
-    report={today,scope:[b.shop==='all'?'Semua toko':selected[0].name,b.start,b.end].join(' · '),
-      tokoTerpilih:selected.map(x=>x.name),daily};
+    return jsonRes({ok:true,report:{today,mulai:b.start,sampai:b.end,toko:selected.map(x=>x.name),
+      harian:daily.sort((a,b)=>a.date.localeCompare(b.date)),limaKampanyeBiayaTerbesarPerToko:campaigns}});
   }
-  const result=await desk.run(user,user.admin?users:[],b,report);
-  if(b.action==='status')result.shops=shops;
-  return jsonRes(result,result.ok?200:400);
+  return jsonRes({ok:false,error:'Gunakan AI Center dan Gemini pribadi. Muat ulang halaman.'},410);
 }
 
 async function handleApi(request, url, env) {

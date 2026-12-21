@@ -33,3 +33,8 @@
   #ai-desk[open] {animation:ai-slide .2s ease-out}
   @keyframes ai-slide {from{transform:translateX(35px);opacity:0}}
 }
+
+#ai-desk .ai-body:empty {display:none}
+#ai-desk section a {font-weight:600;text-decoration:underline;text-underline-offset:3px}
+#ai-desk textarea[readonly] {font-size:12px;line-height:1.55}
+#ai-desk details p {white-space:pre-wrap;font-size:13px}

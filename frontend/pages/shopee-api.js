@@ -86,7 +86,7 @@
         bar.appendChild(r.syncBtn);
         bar.appendChild(r.demoBtn);
         bar.appendChild(r.modeBadge);
-        r.ai=h('button',{type:'button',class:'ai-launch',text:'✦ Tanya AI'});
+        r.ai=h('button',{type:'button',class:'ai-launch',text:'✦ AI Center'});
         r.ai.onclick=function(){Z.openAI('chat',state.shopId,state.month,state.fn==='performance'?report.range():null);};
         bar.appendChild(r.ai);
       }

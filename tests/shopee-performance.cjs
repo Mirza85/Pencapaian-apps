@@ -54,8 +54,9 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
         return r.fulfill({json:{ok:true,errors:{}}});
       }
       if(url.pathname==='/api/shopee/gemini'){
-        const me={admin:role==='admin',limit:20,used:0,tokens:{workspace:0,personal:0},personal:true,pro:true,connected:true};
-        return r.fulfill({json:{ok:true,me,date:'2026-12-21',workspace:true,shops:[{id:'1',name:'Contoh'}],history:[],users:[me],budget:0,spent:0}});
+        const b=r.request().postDataJSON();
+        assert(['brief','center'].includes(b.action));
+        return r.fulfill({json:{ok:true,knowledge:'https://docs.google.com/spreadsheets/d/test',shops:[{id:'1',name:'Contoh'}],updated:{},report:{omzet:12345}}});
       }
       if(url.pathname==='/api/shopee/auto-sync')return r.fulfill({json:{ok:true,enabled:true,live:true,shops:3,sheets:true,heartbeat:Date.now(),intervals:{orders:1,ads:1,returns:3},jobs:[],history:[]}});
       if(url.pathname.startsWith('/api/shopee/')){
@@ -116,12 +117,14 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
       await dialog.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
       await shot('gemini-'+role);
       assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
-      await dialog.getByText('Koneksi',{exact:true}).click();
-      assert.equal(await dialog.locator('input[type=password]').count(),role==='admin'?2:1);
-      if(role==='admin'){
-        await dialog.getByText('Kuota tim').click();
-        await dialog.getByText('Simpan kuota').waitFor();
-      }
+      await dialog.locator('textarea').fill('Evaluasi omzet');
+      await dialog.locator('input[type=checkbox]').check();
+      await dialog.getByText('Siapkan pertanyaan').click();
+      await dialog.locator('textarea[readonly]').waitFor();
+      assert.match(await dialog.locator('textarea[readonly]').inputValue(),/12345/);
+      await dialog.getByText('Siapkan Gem').click();
+      await dialog.getByText('Salin instruksi Gem').waitFor();
+      assert.equal(await dialog.locator('input[type=password]').count(),0);
       await dialog.getByText('Tutup').click();
     }
     assert.deepEqual(errors,[]);

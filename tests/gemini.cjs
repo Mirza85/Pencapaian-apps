@@ -80,9 +80,14 @@ test('authenticated access, archived aggregates only, no buyer details or Shopee
   await run('a',connect);
   assert.equal((await req('reviewer',status)).status,403);
   assert.equal((await req('admin',status)).status,403);
-  const body={...chat,start:'2026-01-01',end:'2026-01-25',shop:'all'};
-  assert.equal((await req('member',body)).status,200);
-  assert(calls[0].opts.body.includes('20000'));assert(!calls[0].opts.body.includes('PRIVATE'));
+  const body={...chat,action:'brief',start:'2026-01-01',end:'2026-01-25',shop:'all'};
+  const res=await req('member',body);
+  assert.equal(res.status,200);
+  const value=await res.text();
+  assert(value.includes('20000'));assert(!value.includes('PRIVATE'));
+  assert.equal((await req('member',chat)).status,410);
+  assert.equal((await req('member',{action:'center'})).status,200);
+  assert.equal(calls.length,0);
   user.active=false;
   assert.equal((await req('member',status)).status,403);
 });
