@@ -25,6 +25,7 @@ test('management basis, variant scope, missing sales, no traffic or API in entry
   assert.equal(x.dataEntry.Marketplace.omzetDibayar,1000);
   assert.equal(x.dataEntry.Marketplace.returRefund,300);
   assert.equal(x.dataEntry.Marketplace.omzetBersih,700);
+  assert.equal(x.dataEntry.Marketplace.cacInternalPersen,+(80/700*100).toFixed(2));
   assert.equal(x.dataEntry.Marketplace.baris[0].at(-1),700);
   assert.equal(x.dataEntry.CRM.omzet,500);
   assert(!x.trafik);
@@ -37,6 +38,7 @@ test('duplicate traffic keys, missing uploads and today do not inflate sample si
   const x=brief();
   assert.equal(x.trafik.baris.length,30);
   assert.equal(x.trafik.halamanPerPengunjung,2);
+  assert.equal(x.trafik.produkMasukKeranjang,null);
   assert(!JSON.stringify(x).includes('PRIVATE'));
   const stats=x.korelasiBiayaIklanAkuisisiDanPengunjung;
   assert.equal(stats[0].pasangan,29);

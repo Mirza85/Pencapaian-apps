@@ -16,7 +16,7 @@
     mp:['iklan','platform','nonIklan','biaya','gClosing','nClosing','gOmzet','rValue','nOmzet'],
     crm:['biaya','closing','botol','omzet']
   };
-  const trafficFields=['pengunjungProduk','halamanDilihat','klikPencarian','pengunjungKeranjang','melihatTanpaMembeli','pembeliDibuat','pembeliSiapDikirim'];
+  const trafficFields=['pengunjungProduk','halamanDilihat','klikPencarian','pengunjungKeranjang','melihatTanpaMembeli','pembeliDibuat','pembeliSiapDikirim','produkKeranjang','konversiDibuat'];
   const num=n=>n==null?'—':n.toLocaleString('id-ID',{maximumFractionDigits:2});
   function entry(id,seg,inside){
     const rows=[];
@@ -100,7 +100,9 @@
         const key=id==='crm'?'omzet':Z.state.basis==='bersih'?'nOmzet':'gOmzet';
         const sales=total(booked,key);
         const biaya=total(rows,'biaya');
-        report.dataEntry[name]={...compact(['date',...fields[id]],rows),hariPenjualan:booked.length,omzet:sales,biaya};
+        const cacPct=ratio(biaya,sales);
+        report.dataEntry[name]={...compact(['date',...fields[id]],rows),hariPenjualan:booked.length,omzet:sales,biaya,
+          cacInternalPersen:cacPct==null?null:+(cacPct*100).toFixed(2)};
         if(id==='mp'){
           const mp=report.dataEntry[name];
           mp.kolom=mp.kolom.map(k=>({gOmzet:'omzetDibayar',rValue:'returRefund',nOmzet:'omzetBersih'})[k]||k);
@@ -118,7 +120,7 @@
         if(booked.length<count)notes.push(name+' tidak mencakup semua hari penjualan. Biaya tersedia untuk '+rows.length+' hari.');
       }
       if(variant!=='total')notes.push('Filter varian hanya berlaku pada Akuisisi dan CRM. Jangan hitung total brand lintas cakupan.');
-      notes.push('Marketplace: omzet bersih = omzet dibayar dikurangi retur/refund Data Entry satu kali. Akuisisi: gOmzet sebelum retur, nOmzet estimasi bersih. CRM memakai omzet yang dilaporkan. Jangan anggap semua biaya iklan Akuisisi khusus Meta tanpa konfirmasi. Baris seluruhnya nol dikecualikan karena bisa belum diisi.');
+      notes.push('Marketplace: omzet bersih = omzet dibayar dikurangi retur/refund Data Entry satu kali (tanpa memotong biaya iklan/platform/operasional). Akuisisi: gOmzet sebelum retur, nOmzet = Est. Omset Real (7-10 hari terakhir COD bisa masih 0). CRM memakai omzet dilaporkan tanpa menjumlahkan Omzet Acq + CRM. CAC internal (%) = total biaya divisi / omzet acuan x 100%. Jangan anggap biaya iklan Akuisisi khusus Meta tanpa konfirmasi cakupan. Baris seluruhnya nol dikecualikan karena bisa belum diisi.');
       if(!Object.values(report.dataEntry).some(v=>v.baris?.length))throw Error('Data Entry kosong untuk periode ini.');
     }
     if(mode!=='entry'){
@@ -126,8 +128,11 @@
       const stores=[...new Set(visits.map(r=>r.toko))];
       const visitors=total(visits,'pengunjungProduk'),views=total(visits,'halamanDilihat');
       const cart=ratio(total(visits,'pengunjungKeranjang'),visitors);
+      const made=total(visits,'pembeliDibuat'),cartItems=total(visits,'produkKeranjang');
       report.trafik={...compact(['date','toko',...trafficFields],visits),pengunjung:visitors,halaman:views,
-        halamanPerPengunjung:ratio(views,visitors),rasioKeranjang:cart};
+        produkMasukKeranjang:cartItems,
+        halamanPerPengunjung:ratio(views,visitors),rasioKeranjang:cart,
+        conversionRateDibuat:ratio(made,visitors)};
       for(const s of stores)lines.push(s+' · '+visits.filter(x=>x.toko===s).length+'/'+count+' hari');
       if(!stores.length&&mode==='traffic')throw Error('Belum ada unggahan ADV untuk toko dan tanggal ini.');
       if(!stores.length)notes.push('Trafik belum tersedia. Jangan simpulkan dampak terhadap pengunjung.');

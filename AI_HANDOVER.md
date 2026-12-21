@@ -1,0 +1,51 @@
+# AI HANDOVER LOG — ZYMUNO MARKETING INTELLIGENCE
+
+> Shared state tracker between **OpenAI Codex** and **Google Antigravity**. Always `git fetch` / `git pull` before editing, and update this file at the end of each completed milestone.
+
+## 1. Current Repository Baseline
+- **Last Codex Commit:** `176e33e414592f9de565ab14680df5a7f7654cb0` (*Separate paid Data Entry revenue and net after returns from Shopee advertising GMV*)
+- **Current Milestone Completed:** **TAHAP 1 — Audit & Refinement of `Zymuno AI Knowledge` + Custom Gem & AI Center** (by Antigravity, 2026-12-21)
+
+## 2. Roadmap Progress
+- [x] **TAHAP 1 — Audit dan Penyempurnaan AI Knowledge & Custom Gem**
+- [ ] **TAHAP 2 — Marketing Activity Timeline**
+- [ ] **TAHAP 3 — Dashboard Marketing Intelligence (7 Submenus)**
+- [ ] **TAHAP 4 — Cross-Channel Analytics (Pearson, Spearman, Lag H+0..H+30, Rolling, Before/After)**
+- [ ] **TAHAP 5 — Marketing Elasticity Model**
+- [ ] **TAHAP 6 — Interactive Budget Simulator**
+- [ ] **TAHAP 7 — Marketing Mix Modeling (Adstock, Saturation, Optimization)**
+
+## 3. TAHAP 1 Audit Findings & Changes Applied (2026-12-21)
+### Live Spreadsheet `Zymuno AI Knowledge` (`14aOoOdW7Ut8jUmWyglC3Mt9wwm7NpWNz-kE6xsOsB_Y`)
+1. **`KPI Marketplace` (`KPI Marketplace!A1:O2`):**
+   - **Fixed year & block fragility:** Replaced hardcoded `7 + MAX(seqno) - seqno` and `DATE(2026; ...)` with dynamic Indonesian month-header parsing (`JANUARI`..`DESEMBER`, optional explicit year, and automatic year-boundary decrement when walking down from e.g. `JANUARI` 2027 -> `DESEMBER` 2026) and expanded `IMPORTRANGE` from `A1:AK1000` to `A1:AK2500`.
+   - **Added missing cost columns (`M:O`):** `Biaya platform MP (Rp)`, `Biaya noniklan MP (Rp)` (populated for wide format blocks Oct 2026+), and `Total biaya MP (Rp)` (populated for all months Jul 2026+).
+2. **`KPI Bulanan` (`KPI Bulanan!A1:N24`):**
+   - Extended formulas from row `12` down to row `24` and expanded lookups to `$2:$2500`.
+   - Added monthly `Total biaya MP (Rp)`, `Biaya iklan Akuisisi (Rp)`, `Lead CS Akuisisi`, and `Biaya pemasaran CRM (Rp)` (formatted as `#,##0` via `raw-batch` so integer counts like `Lead CS` do not render as dates).
+3. **`Akuisisi dan CRM` (`Akuisisi dan CRM!A1:M2`):**
+   - Expanded `IMPORTRANGE` ranges from `600` to `2500` rows (`'Akuisisi'!A1:BB2500`, `'CRM'!A1:U2500`).
+   - Verified zero `"Cek tanggal"` alignment mismatches across all 142 rows (2026-08-01..2026-12-20).
+   - Added columns `I:M`: `Subsidi ongkir Akuisisi (Rp)`, `Closing Akuisisi`, `Botol Akuisisi`, `Closing CRM`, `Botol CRM`.
+4. **`Retur API` (`Retur API!A1:H2`):**
+   - Added `T2:V` (`qty`, `refund_amount`, `order_amount`) so `Botol` and `Nilai pesanan retur (Rp)` appear alongside `Refund cair (Rp)` (previously `PENGIRIMAN_GAGAL` showed `0` because `refund_amount` is 0).
+5. **`Trafik` (`Trafik!A1:L2`):**
+   - Confirmed 354 rows (`2026-01-01`..`2026-12-20`), zero duplicates, store coverage currently `Zymuno.id (shopee)` only.
+   - Added `Produk masuk keranjang` (`Col13`) and `Conversion rate dibuat` (`Col19`, formatted `0.00%`).
+6. **`Panduan` (`Panduan!A1:C28`):**
+   - Preserved live API sync timestamp formulas (`B2`, `B14:B16`) and added explicit Data Dictionary for every tab + KPI rules (`Omzet Dibayar`, `Omzet Bersih`, `Ads GMV`, `Est. Omset Real` + COD lag, `CRM` anti-double-counting, `CAC internal %`, `Trafik` store coverage).
+7. **`Pesanan API` & `Iklan API`:**
+   - Preserved Codex's hybrid layout (pre-2026-12-21 KV static rows above; live `=QUERY(IMPORTRANGE(...))` from `2026-12-21` onward at `Pesanan API!A10` and `Iklan API!A185`).
+
+### Repository Updates
+- `frontend/pages/gemini.js`: Expanded Custom Gem `instructions` and prompt preamble with complete KPI definitions (`Omzet dibayar`, `Omzet bersih`, `Ads GMV`, `Akuisisi Est. Omset Real` + Meta scope & COD lag, `CRM` anti-double-counting, `CAC internal %`, `Trafik` coverage & indicators) and structured executive answer rules. Updated AI Knowledge quick links.
+- `frontend/pages/ai-funnel.js`: Added `produkKeranjang` & `konversiDibuat` to `trafik` brief, `cacInternalPersen` to `dataEntry` channel summaries, and clearer audit notes without breaking existing `baris` array positions.
+- `backend/worker.js`: Added `pesananSendiri`, `pesananFbs`, `omzetSendiri`, `omzetFbs` to `/api/shopee/gemini` `brief` response for `orders`.
+- `tests/ai-funnel.cjs`: Extended assertions for `cacInternalPersen` and `produkMasukKeranjang`; verified with `node --test tests/ai-funnel.cjs`.
+
+## 4. Known Constraints & Caveats for Next Developer (TAHAP 2+)
+- `Trafik` (`Tinjauan Produk`) currently only has uploads for `Zymuno.id (shopee)`. Any cross-channel model in TAHAP 4–6 must enforce store-scope checks and avoid extrapolating `Zymuno.id` traffic to all 5 stores.
+- `Pesanan API` history starts `2026-12-13` for `Zymuno Official Store` and `2026-12-21` for `Zymuno Fit` / `Zymuno Nusantara`. Shop name `Zymuno Official Store` in Shopee raw rows contains invisible Unicode directional whitespace (`\u200f`/`\u200e`), so store matching should normalize/trim invisible characters when joining across sources.
+- `Akuisisi` sheet starts July 2026, while `CRM` starts `2026-08-01`; `Akuisisi dan CRM` filters `>= 2026-08-01` for aligned comparison.
+- Last 7–10 days of `Akuisisi` `Estimasi retur` can be `0` until COD deliveries settle.
+- `Aktivitas` & `Target` tabs in `Zymuno AI Knowledge` are ready with headers but currently empty (`0` data rows) — **TAHAP 2** will populate and wire `Aktivitas` into dashboard CRUD + AI Knowledge sync.

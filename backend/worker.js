@@ -493,8 +493,12 @@ async function handleGemini(request,env) {
             const row=dates.get(date)||{date,toko:shop.name};
             const n=k=>Number(r[k])||0;
             if(fn==='orders'){
-              row.omzet=n('seller_omzet')+n('fbs_omzet');
-              row.pesanan=n('seller_orders')+n('fbs_orders');
+              row.pesananSendiri=n('seller_orders');
+              row.pesananFbs=n('fbs_orders');
+              row.omzetSendiri=n('seller_omzet');
+              row.omzetFbs=n('fbs_omzet');
+              row.omzet=row.omzetSendiri+row.omzetFbs;
+              row.pesanan=row.pesananSendiri+row.pesananFbs;
               row.batal=n('cancelled_orders');
               row.aov=row.pesanan?Math.round(row.omzet/row.pesanan):null;
             }else if(fn==='ads'){
