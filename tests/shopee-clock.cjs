@@ -78,3 +78,19 @@ test('daily campaign metric replaces only its day',()=>{
     [{campaign_id:1,days:{'2026-12-02':[45,105]}}],'2026-12-02',false);
   assert.equal(r.expense,65);assert.equal(r.broad_gmv,155);
 });
+test('valid refunds survive unavailable failed delivery scan',async()=>{
+  const f=fixture();
+  await f.run('00:00');await f.run('00:01');
+  const original=f.context.shopeeShopCall;
+  let scanned;
+  f.context.shopeeShopCall=async(cfg,shop,path,method,params)=>{
+    if(path.endsWith('get_return_list'))return {response:{return:[{return_sn:'r1',status:'REFUND_PAID',refund_amount:100}]}};
+    if(path.endsWith('get_order_list')){scanned=params;throw Error('error_param');}
+    return original(cfg,shop,path,method,params);
+  };
+  await f.run('00:02');
+  assert.equal(scanned.response_optional_fields,'order_status');
+  assert.equal(scanned.order_status,undefined);
+  assert.equal(f.sheets.at(-1).records[0].category,'refund');
+  assert.match((await f.obj.status()).history[0].status,/gagal kirim/);
+});

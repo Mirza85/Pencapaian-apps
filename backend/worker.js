@@ -1868,12 +1868,13 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
                 time_from: wStart,
                 time_to: wEnd,
                 page_size: 100,
-                cursor,
-                order_status: statusCode,
+                ...(cursor ? {cursor} : {}),
+                ...(statusCode ? {order_status: statusCode} : {response_optional_fields: "order_status"}),
               });
               const resp = oRes.response || {};
               const oList = Array.isArray(resp.order_list) ? resp.order_list : [];
               oList.forEach((o) => {
+                if (!statusCode && !["TO_RETURN","CANCELLED"].includes(o.order_status)) return;
                 const osn = String(o.order_sn || '');
                 if (osn && !returnOrderSns.has(osn) && !detailSeen.has(osn)) {
                   detailSeen.add(osn);
@@ -1889,17 +1890,25 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
           }
         };
 
-        try {
-          await scanOrderStatus('TO_RETURN', 6);
-        } catch (toRetErr) {
-          warnings.push(`${shop.shop_name} (scan TO_RETURN): ${toRetErr instanceof Error ? toRetErr.message : String(toRetErr)}`);
+        if (cfg.meter) {
+          // One update window covers both statuses, including those rejected as API filters.
+          try {
+            await scanOrderStatus(null, 30);
+          } catch {
+            cfg.meter.deliveryIncomplete = true;
+          }
+        } else {
+          try {
+            await scanOrderStatus('TO_RETURN', 6);
+          } catch (toRetErr) {
+            warnings.push(`${shop.shop_name} (scan TO_RETURN): ${toRetErr instanceof Error ? toRetErr.message : String(toRetErr)}`);
+          }
+          try {
+            await scanOrderStatus('CANCELLED', 4);
+          } catch (ordErr) {
+            warnings.push(`${shop.shop_name} (scan Pengiriman Gagal): ${ordErr instanceof Error ? ordErr.message : String(ordErr)}`);
+          }
         }
-        try {
-          await scanOrderStatus('CANCELLED', 4);
-        } catch (ordErr) {
-          warnings.push(`${shop.shop_name} (scan Pengiriman Gagal): ${ordErr instanceof Error ? ordErr.message : String(ordErr)}`);
-        }
-
         const failedSet = new Set(failedOrderSns);
         const detailOrderSns = [...returnDetailSns, ...failedOrderSns];
         let skippedDetail = false;
@@ -2797,6 +2806,7 @@ async function scheduledShopee(env,time) {
   let result;
   try {
     result=await runScheduledJob(env,cfg,job,shops);
+    if (cfg.meter.deliveryIncomplete && result.note) result.note+=" · cek gagal kirim tertunda";
   } catch (e) {
     // Never persist upstream messages, shop credentials or customer details in logs.
     const reason=job.sheet?'Ulang Sheets dari KV':e.message==='ads-empty'?'Iklan belum tersedia':
