@@ -13,14 +13,27 @@ Sebut periode dan kekurangan data. Promo hanya berdasarkan keterangan pengguna.
 Jangan minta kredensial atau data pembeli. Jangan mengaku bisa mengubah toko.`;
 
 async function google(key, path, body) {
-  const response = await fetch(api+path,{
-    method:body?'POST':'GET', redirect:'error', signal:AbortSignal.timeout(45000),
-    headers:{'x-goog-api-key':key,'Content-Type':'application/json'},
-    body:body && JSON.stringify(body)
-  });
-  if (!response.ok) return fail(response.status===429?'Kuota atau batas laju Gemini tercapai.':
-    response.status>=500?'Gemini sedang tidak tersedia.':'Periksa API key, izin model, dan billing di AI Studio.');
-  return response.json();
+  try {
+    const response = await fetch(api+path,{
+      method:body?'POST':'GET', redirect:'manual', signal:AbortSignal.timeout(45000),
+      headers:{'x-goog-api-key':key,'Content-Type':'application/json'},
+      body:body && JSON.stringify(body)
+    });
+    // This Worker's compatibility date supports manual redirects. Never forward the key.
+    if(response.status>=300 && response.status<400)return fail('Google mengalihkan permintaan. Koneksi dihentikan untuk melindungi API key.');
+    if(response.status===400||response.status===403){
+      const info=await response.json().catch(()=>null);
+      const reasons=info?.error?.details?.map(d=>d.reason)||[];
+      if(reasons.includes('API_KEY_INVALID'))return fail('API key tidak valid. Salin ulang kunci dari Google AI Studio.');
+      if(reasons.includes('SERVICE_DISABLED'))return fail('Aktifkan Generative Language API pada proyek Google ini.');
+      if(reasons.includes('API_KEY_HTTP_REFERRER_BLOCKED'))return fail('Kunci khusus browser tidak dapat dipakai dari server. Gunakan kunci untuk backend Gemini.');
+    }
+    if (!response.ok) return fail(response.status===429?'Kuota atau batas laju Gemini tercapai.':
+      response.status>=500?'Gemini sedang tidak tersedia.':'Periksa API key, izin model, dan billing di AI Studio.');
+    return await response.json();
+  } catch(e) {
+    return fail(e?.name==='TimeoutError'?'Google belum merespons dalam 45 detik. Coba lagi.':'Tidak dapat menghubungi Gemini. Coba lagi sebentar.');
+  }
 }
 
 // Credentials never cross the public API. Encryption material lives in a separate object.

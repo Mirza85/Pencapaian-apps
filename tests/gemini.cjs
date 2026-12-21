@@ -6,6 +6,9 @@ function fixture(){
     DurableObject:class{constructor(ctx,env){Object.assign(this,{ctx,env});}},
     fetch:async(url,opts)=>{
       assert.equal(new URL(url).hostname,'generativelanguage.googleapis.com');
+      assert.equal(opts.redirect,'manual');
+      if(ctx.redirect)return new Response(null,{status:302,headers:{Location:'https://example.org/'}});
+      if(ctx.invalid)return Response.json({error:{details:[{reason:'API_KEY_INVALID'}]}},{status:400});
       if(!opts.body)return Response.json({models:['flash','pro'].map(k=>({name:'models/gemini-3.1-'+k,supportedGenerationMethods:['generateContent']}))});
       calls.push({url,opts});
       return ctx.fail?new Response('',{status:429}):Response.json({usageMetadata:{totalTokenCount:800},candidates:[{content:{parts:[{text:'Jawaban'}]}}]});
@@ -81,4 +84,18 @@ test('authenticated access, archived aggregates only, no buyer details or Shopee
   assert(calls[0].opts.body.includes('20000'));assert(!calls[0].opts.body.includes('PRIVATE'));
   user.active=false;
   assert.equal((await req('member',status)).status,403);
+});
+
+test('reject redirects and invalid keys without overwriting the working connection',async()=>{
+  const {run,ctx,calls}=fixture();
+  assert((await run('a',connect)).ok);
+  ctx.redirect=true;
+  const replacement={...connect,key:connect.key+'2'};
+  assert.match((await run('a',replacement)).error,/mengalihkan/);
+  ctx.redirect=false;
+  ctx.invalid=true;
+  assert.match((await run('a',replacement)).error,/API key tidak valid/);
+  ctx.invalid=false;
+  assert((await run('b',chat)).ok);
+  assert.equal(calls[0].opts.headers['x-goog-api-key'],connect.key);
 });
