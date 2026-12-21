@@ -39,3 +39,24 @@
 #ai-desk textarea[readonly] {font-size:12px;line-height:1.55}
 #ai-desk details p {white-space:pre-wrap;font-size:13px}
 #ai-desk label[hidden] {display:none}
+
+.ai-fab {
+  position:fixed; right:20px; bottom:20px; z-index:45;
+  height:50px; min-width:50px; padding:0 13px; border-radius:999px;
+  display:inline-flex; align-items:center; justify-content:center; gap:0;
+  border:1px solid color-mix(in srgb,var(--z-accent) 48%,var(--line));
+  background:var(--rail); color:var(--z-accent);
+  box-shadow:0 10px 28px #0a101f36; cursor:pointer; font:600 13px var(--font);
+  transition:transform .18s ease, box-shadow .18s ease, gap .2s ease, padding .2s ease;
+}
+.ai-fab[hidden] {display:none}
+.ai-fab svg {width:21px; height:21px; flex:none; stroke:currentColor; stroke-width:1.9; fill:none; stroke-linecap:round; stroke-linejoin:round}
+.ai-fab-lbl {max-width:0; opacity:0; overflow:hidden; white-space:nowrap; transition:max-width .22s ease, opacity .18s ease}
+.ai-fab:hover, .ai-fab:focus-visible {
+  transform:translateY(-2px); box-shadow:0 14px 36px #0a101f4a;
+  gap:8px; padding:0 16px; outline:none;
+}
+.ai-fab:hover .ai-fab-lbl, .ai-fab:focus-visible .ai-fab-lbl {max-width:110px; opacity:1}
+@media(max-width:640px) {
+  .ai-fab {right:14px; bottom:14px; height:46px; min-width:46px; padding:0 12px}
+}

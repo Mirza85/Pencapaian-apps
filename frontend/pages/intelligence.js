@@ -1,0 +1,532 @@
+/* Pencapaian Zymuno — Tahap 3: Marketing Intelligence Workspace */
+(function (Z) {
+  'use strict';
+  var $ = Z.$, h = Z.h, clear = Z.clear, f0 = Z.f0, f2 = Z.f2, rpFull = Z.rpFull, rpShort = Z.rpShort, pct = Z.pct, pageShell = Z.pageShell, setStatus = Z.setStatus, tileEl = Z.tileEl, setTile = Z.setTile, stackedChart = Z.stackedChart, legend = Z.legend, pages = Z.pages;
+
+  var SUBMENUS = [
+    ['summary', 'Executive Summary'],
+    ['funnel', 'Marketing Funnel'],
+    ['cross', 'Cross-Channel Analysis'],
+    ['lag', 'Correlation & Lag'],
+    ['sim', 'Budget Simulation'],
+    ['activity', 'Marketing Activity'],
+    ['ai', 'AI Center']
+  ];
+
+  var MGMT_QUESTIONS = [
+    'Jika budget iklan Meta diturunkan 10%, apa indikasi perubahan trafik marketplace berdasarkan histori saat ini dan apa keterbatasan datanya?',
+    'Jika budget Akuisisi diturunkan 30%, apa risiko terhadap omzet Marketplace dan CRM serta metrik mana yang paling sensitif?',
+    'Berapa lama jeda (lag H+0 s/d H+14) pengaruh biaya iklan Akuisisi terhadap pengunjung produk marketplace?',
+    'Seberapa besar indikasi ketergantungan marketplace terhadap aktivitas Akuisisi pada periode ini?',
+    'Apakah efisiensi biaya pada divisi Akuisisi diikuti perubahan omzet brand secara keseluruhan?',
+    'Apakah perubahan omzet marketplace lebih banyak dipicu oleh trafik, conversion rate, AOV, iklan, atau promo?',
+    'Apa indikasi dampak sebelum vs sesudah penonaktifan atau aktivasi Promo XTRA berdasarkan catatan Aktivitas?',
+    'Bagaimana evaluasi alokasi biaya marketing antar divisi (Akuisisi, Marketplace, CRM) berdasarkan CAC internal saat ini?',
+    'Bagaimana kontribusi tidak langsung aktivitas Akuisisi terhadap CRM dan Marketplace serta batasan pembuktiannya?',
+    'Bagaimana performa masing-masing varian (Essential, For Men, For Femme) di Akuisisi & CRM pada periode ini?'
+  ];
+
+  function wibToday() {
+    return new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  }
+  function shiftIso(iso, days) {
+    return new Date(Date.parse(iso) + days * 86400000).toISOString().slice(0, 10);
+  }
+  function sumCol(cols, rows, name) {
+    var idx = cols.indexOf(name);
+    if (idx < 0) return null;
+    var s = 0, any = false;
+    for (var i = 0; i < rows.length; i++) {
+      var v = rows[i][idx];
+      if (typeof v === 'number' && isFinite(v)) { s += v; any = true; }
+    }
+    return any ? s : 0;
+  }
+  function colMap(cols, rows, name) {
+    var idx = cols.indexOf(name), out = {};
+    if (idx < 0) return out;
+    for (var i = 0; i < rows.length; i++) out[rows[i][0]] = rows[i][idx];
+    return out;
+  }
+  function corrStrength(r) {
+    if (r == null) return 'Data belum cukup (min. 28 pasang lengkap)';
+    var a = Math.abs(r);
+    if (a >= 0.7) return 'Kuat (' + (r >= 0 ? 'positif' : 'negatif') + ')';
+    if (a >= 0.4) return 'Sedang (' + (r >= 0 ? 'positif' : 'negatif') + ')';
+    if (a >= 0.2) return 'Lemah (' + (r >= 0 ? 'positif' : 'negatif') + ')';
+    return 'Sangat lemah / tidak linear';
+  }
+
+  var intelligencePage = (function () {
+    var pg = { id: 'intelligence', nav: 'intelligence', r: {}, redraws: [] };
+    pg.el = h('section', { class: 'page', 'data-page': 'intelligence', hidden: true });
+    var state = { tab: 'summary', days: 30, variant: 'total', trafficShop: 'all', simPct: -10, activities: [], actLoaded: false, actErr: '' };
+
+    pageShell(pg, 'Marketing Intelligence', {
+      month: false, basis: false,
+      extra: function (bar) {
+        var r = pg.r;
+        r.periodSel = h('select', { class: 'sel', 'aria-label': 'Periode analisis' },
+          h('option', { value: '30', text: '30 Hari Terakhir', selected: true }),
+          h('option', { value: '60', text: '60 Hari Terakhir' }),
+          h('option', { value: '90', text: '90 Hari Terakhir' })
+        );
+        r.periodSel.addEventListener('change', function (e) { state.days = Number(e.target.value) || 30; renderAll(); });
+        r.varSel = h('select', { class: 'sel', 'aria-label': 'Varian Acq & CRM' },
+          h('option', { value: 'total', text: 'Semua Varian (Acq & CRM)' }),
+          h('option', { value: 'essential', text: 'Zymuno Essential' }),
+          h('option', { value: 'men', text: 'Zymuno For Men' }),
+          h('option', { value: 'femme', text: 'Zymuno For Femme' })
+        );
+        r.varSel.addEventListener('change', function (e) { state.variant = e.target.value; renderAll(); });
+        r.shopSel = h('select', { class: 'sel', 'aria-label': 'Cakupan toko trafik ADV' },
+          h('option', { value: 'all', text: 'Trafik ADV: Semua dengan data' })
+        );
+        r.shopSel.addEventListener('change', function (e) { state.trafficShop = e.target.value; renderAll(); });
+        bar.appendChild(r.periodSel);
+        bar.appendChild(r.varSel);
+        bar.appendChild(r.shopSel);
+      }
+    });
+
+    var reloadBtn = pg.el.querySelector('.filters button.btn:last-child');
+    if (reloadBtn) {
+      var clone = reloadBtn.cloneNode(true);
+      clone.addEventListener('click', function () { state.actLoaded = false; renderAll(true); });
+      reloadBtn.parentNode.replaceChild(clone, reloadBtn);
+    }
+
+    var r = pg.r;
+    r.tabBar = h('div', { class: 'mi-tabs', role: 'tablist', 'aria-label': 'Submenu Marketing Intelligence' });
+    r.notice = h('div', { class: 'notice', hidden: true });
+    r.eqBox = h('section', { class: 'eq', 'aria-label': 'Ringkasan Eksekutif' }, tileEl(pg, 'M1'), tileEl(pg, 'M2', '+'), tileEl(pg, 'M3', '='));
+    r.body = h('div', { class: 'stack' });
+    r.content.appendChild(h('div', { class: 'stack' }, r.tabBar, r.notice, r.eqBox, r.body));
+
+    SUBMENUS.forEach(function (pair) {
+      var btn = h('button', {
+        type: 'button', class: 'mi-tab', role: 'tab', 'data-tab': pair[0], 'aria-selected': pair[0] === state.tab ? 'true' : 'false',
+        text: pair[1],
+        onclick: function () {
+          state.tab = pair[0];
+          r.tabBar.querySelectorAll('.mi-tab').forEach(function (b) {
+            b.setAttribute('aria-selected', b.getAttribute('data-tab') === state.tab ? 'true' : 'false');
+          });
+          renderAll();
+        }
+      });
+      r.tabBar.appendChild(btn);
+    });
+
+    function setNotice(text, isErr) {
+      if (!text) { r.notice.hidden = true; return; }
+      clear(r.notice);
+      r.notice.className = isErr ? 'err' : 'notice';
+      r.notice.appendChild(h('b', { text: isErr ? 'Perhatian' : 'Catatan Metodologi' }));
+      r.notice.appendChild(h('span', { text: text }));
+      r.notice.hidden = false;
+    }
+
+    function populateTrafficShops() {
+      var cur = state.trafficShop || 'all';
+      clear(r.shopSel);
+      r.shopSel.appendChild(h('option', { value: 'all', text: 'Trafik ADV: Semua dengan data' }));
+      if (typeof Z.trafficStores === 'function') {
+        Z.trafficStores().forEach(function (pair) {
+          r.shopSel.appendChild(h('option', { value: pair[0], text: 'Trafik: ' + pair[1], selected: pair[0] === cur }));
+        });
+      }
+    }
+
+    function ensureActivities() {
+      var hy = window.ZymunoHybrid;
+      if (state.actLoaded || !hy || !hy.getMarketingActivities) return;
+      state.actLoaded = true;
+      hy.getMarketingActivities().then(function (res) {
+        state.activities = (res && res.items) || [];
+        if (Z.DATA && !(res && res.isDemo)) Z.DATA.aktivitas = state.activities;
+        renderAll();
+      }).catch(function (e) {
+        state.actErr = e && e.message ? e.message : '';
+      });
+    }
+
+    function cardKv(title, badgeText, rows) {
+      return h('div', { class: 'mi-card' },
+        h('div', { class: 'mi-card-head' },
+          h('b', { text: title }),
+          badgeText ? h('span', { class: 'mi-pill', text: badgeText }) : null
+        ),
+        h('div', null, rows.map(function (kv) {
+          return h('div', { class: 'mi-kv' }, h('span', { text: kv[0] }), h('b', { text: kv[1] }));
+        }))
+      );
+    }
+
+    function renderAll(forceAct) {
+      var hy = window.ZymunoHybrid;
+      var isRev = !!(hy && hy.isReviewerRole && hy.isReviewerRole());
+      r.content.hidden = false;
+      r.error.hidden = true;
+      r.empty.hidden = true;
+      r.sub.textContent = 'Workspace analitik lintas divisi (Tahap 3) — acuan KPI resmi Data Entry, cakupan trafik tervalidasi, dan konteks aktivitas.';
+      if (forceAct) ensureActivities();
+      else if (!state.actLoaded) ensureActivities();
+      populateTrafficShops();
+
+      if (isRev || (Z.DATA && Z.DATA.sourceMode === 'sandbox-demo')) {
+        r.eqBox.hidden = true;
+        clear(r.body);
+        setNotice('Mode Sandbox Reviewer hanya menampilkan pratinjau struktur modul tanpa data bisnis produksi.', false);
+        r.body.appendChild(h('section', { class: 'panel stack' },
+          h('h2', { text: 'Marketing Intelligence (Sandbox Demo)' }),
+          h('p', { class: 'p-sub', text: 'Silakan login dengan akun Admin atau Member tim untuk mengakses analitik lintas divisi berbasis Data Entry aktual.' })
+        ));
+        return;
+      }
+
+      if (!Z.DATA || typeof Z.funnelBrief !== 'function') {
+        r.eqBox.hidden = true;
+        clear(r.body);
+        setStatus(pg, false, 'Menunggu Data Entry dimuat dari Apps Script / cache...');
+        return;
+      }
+
+      var today = wibToday();
+      var end = shiftIso(today, -1);
+      var start = shiftIso(end, -(state.days - 1));
+      var brief;
+      try {
+        brief = Z.funnelBrief({
+          mode: 'full', start: start, end: end, today: today,
+          variant: 'total', shop: state.trafficShop, activities: state.activities
+        });
+      } catch (err) {
+        r.eqBox.hidden = true;
+        clear(r.body);
+        setStatus(pg, true, err && err.message ? err.message : String(err));
+        return;
+      }
+
+      // Compute variant-scoped Acq & CRM if user picked a specific variant
+      var entryBrief = brief;
+      if (state.variant !== 'total') {
+        try {
+          entryBrief = Z.funnelBrief({
+            mode: 'entry', start: start, end: end, today: today,
+            variant: state.variant, shop: 'all', activities: state.activities
+          });
+        } catch (e) {}
+      }
+
+      var rep = brief.report;
+      var de = (entryBrief && entryBrief.report && entryBrief.report.dataEntry) || rep.dataEntry || {};
+      var acq = de.Akuisisi || { kolom: [], baris: [], omzet: 0, biaya: 0, hariPenjualan: 0, cacInternalPersen: null };
+      var mp = rep.dataEntry.Marketplace || { kolom: [], baris: [], omzetDibayar: 0, returRefund: 0, omzetBersih: 0, biaya: 0, hariPenjualan: 0, cacInternalPersen: null };
+      var crm = de.CRM || { kolom: [], baris: [], omzet: 0, biaya: 0, hariPenjualan: 0, cacInternalPersen: null };
+      var traf = rep.trafik || { kolom: [], baris: [], pengunjung: 0, halaman: 0, produkMasukKeranjang: 0, halamanPerPengunjung: null, rasioKeranjang: null, conversionRateDibuat: null };
+      var acts = (rep.aktivitasMarketing && rep.aktivitasMarketing.baris) ? rep.aktivitasMarketing.baris : [];
+
+      var acqNet = Number(acq.omzet || 0), acqCost = Number(acq.biaya || 0);
+      var mpPaid = Number(mp.omzetDibayar || 0), mpRet = Number(mp.returRefund || 0), mpNet = Number(mp.omzetBersih || 0), mpCost = Number(mp.biaya || 0);
+      var crmNet = Number(crm.omzet || 0), crmCost = Number(crm.biaya || 0);
+      var varScoped = state.variant !== 'total';
+      var brandNet = (varScoped ? 0 : mpNet) + acqNet + crmNet;
+      var brandCost = (varScoped ? 0 : mpCost) + acqCost + crmCost;
+      var brandCac = brandNet > 0 ? brandCost / brandNet : null;
+
+      r.stamp.textContent = start + ' s/d ' + end + ' WIB';
+      setStatus(pg, false, 'Periode ' + state.days + ' hari (' + start + ' s/d ' + end + ') • Acuan resmi Data Entry.');
+      pg.redraws = [];
+      clear(r.body);
+
+      if (state.tab === 'summary') {
+        r.eqBox.hidden = false;
+        setTile(pg, 'M1', varScoped ? 'Omzet Acq + CRM (' + (Z.VAR_NAME[state.variant] || state.variant) + ')' : 'Total Omzet Bersih Brand', rpShort(brandNet), varScoped ? 'MP selalu total semua varian (tidak dijumlahkan)' : 'MP Bersih + Est. Bersih Acq + CRM Dilaporkan');
+        setTile(pg, 'M2', varScoped ? 'Biaya Acq + CRM' : 'Total Biaya Marketing', rpShort(brandCost), 'Sesuai komponen biaya tiap divisi (Data Entry)');
+        setTile(pg, 'M3', 'CAC Gabungan / MER Internal', pct(brandCac), 'Total biaya ÷ omzet acuan × 100%');
+        setNotice(varScoped
+          ? 'Filter varian hanya berlaku untuk Akuisisi & CRM. Marketplace tetap ditampilkan terpisah karena Data Entry MP mencakup seluruh varian.'
+          : 'KPI bersumber dari Data Entry. Omzet Bersih MP = Dibayar - Retur Data Entry 1x. Tidak menjumlahkan GMV iklan maupun kolom Omzet Acq+CRM.', false);
+
+        var acqLeads = sumCol(acq.kolom, acq.baris, 'lead');
+        var acqClose = sumCol(acq.kolom, acq.baris, 'closing');
+        var mpClose = sumCol(mp.kolom, mp.baris, 'gClosing');
+        var crmClose = sumCol(crm.kolom, crm.baris, 'closing');
+        var crmBotol = sumCol(crm.kolom, crm.baris, 'botol');
+
+        r.body.appendChild(h('div', { class: 'mi-grid3' },
+          cardKv('Akuisisi (Top Funnel)', (Z.VAR_NAME[state.variant] || 'Semua'), [
+            ['Biaya Iklan (PPN 11%)', rpFull(acqCost)],
+            ['Total Lead CS', acqLeads == null ? '–' : f0(acqLeads)],
+            ['Closing Akuisisi', acqClose == null ? '–' : f0(acqClose) + (acqLeads > 0 ? ' (' + pct(acqClose / acqLeads, 1) + ')' : '')],
+            ['Est. Omset Real (Bersih)', rpFull(acqNet)],
+            ['CAC Internal (%)', acq.cacInternalPersen == null ? '–' : f2(acq.cacInternalPersen) + '%']
+          ]),
+          cardKv('Marketplace (Mid/Bot Funnel)', 'Semua Varian (Shopee + Lazada)', [
+            ['Omzet Dibayar MP', rpFull(mpPaid)],
+            ['Retur & Refund (Data Entry)', rpFull(mpRet)],
+            ['Omzet Bersih MP', rpFull(mpNet)],
+            ['Closing Dibayar MP', mpClose == null ? '–' : f0(mpClose)],
+            ['Total Biaya & CAC Internal', rpShort(mpCost) + ' (' + (mp.cacInternalPersen == null ? '–' : f2(mp.cacInternalPersen) + '%') + ')']
+          ]),
+          cardKv('CRM (Bottom Funnel)', (Z.VAR_NAME[state.variant] || 'Semua'), [
+            ['Closing CRM', crmClose == null ? '–' : f0(crmClose)],
+            ['Botol Terjual CRM', crmBotol == null ? '–' : f0(crmBotol)],
+            ['Omzet CRM Dilaporkan', rpFull(crmNet)],
+            ['Biaya Marketing CRM', rpFull(crmCost)],
+            ['CAC Internal (%)', crm.cacInternalPersen == null ? '–' : f2(crm.cacInternalPersen) + '%']
+          ])
+        ));
+
+        r.body.appendChild(h('section', { class: 'panel stack' },
+          h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Cakupan Data & Aktivitas Periode Ini' }), h('p', { class: 'p-sub', text: 'Validasi cakupan toko trafik dan event aktivitas marketing sebelum mengambil keputusan.' }))),
+          h('div', { class: 'stack' },
+            h('p', { class: 'p-note', text: 'Cakupan Trafik ADV: ' + (traf.baris.length ? (traf.baris.length + ' baris (' + (Z.trafficStores ? Z.trafficStores().map(function (x) { return x[1]; }).join(', ') : '') + ')') : 'Belum ada unggahan ADV pada periode ini') + '.' }),
+            h('p', { class: 'p-note', text: 'Aktivitas Marketing overlapping [H-7 s/d akhir periode]: ' + f0(acts.length) + ' catatan.' })
+          )
+        ));
+      } else if (state.tab === 'funnel') {
+        r.eqBox.hidden = true;
+        setNotice('Corong pemasaran memadukan Data Entry (Akuisisi, MP, CRM) dan Tinjauan Produk ADV. Pastikan cakupan toko trafik diperiksa sebelum membandingkan angka antar kanal.', false);
+        var acqLeads2 = sumCol(acq.kolom, acq.baris, 'lead') || 0;
+        var acqClose2 = sumCol(acq.kolom, acq.baris, 'closing') || 0;
+        var acqGross2 = sumCol(acq.kolom, acq.baris, 'gOmzet') || 0;
+        var mpClicks = sumCol(traf.kolom, traf.baris, 'klikPencarian') || 0;
+        var mpCartUser = sumCol(traf.kolom, traf.baris, 'pengunjungKeranjang') || 0;
+        var mpBuyers = sumCol(traf.kolom, traf.baris, 'pembeliDibuat') || 0;
+        var mpReady = sumCol(traf.kolom, traf.baris, 'pembeliSiapDikirim') || 0;
+        var crmClose2 = sumCol(crm.kolom, crm.baris, 'closing') || 0;
+
+        r.body.appendChild(h('div', { class: 'mi-grid3' },
+          cardKv('1. Top Funnel — Akuisisi', 'Meta Ads -> CS', [
+            ['Biaya Iklan (PPN 11%)', rpFull(acqCost)],
+            ['Lead CS Dihasilkan', f0(acqLeads2)],
+            ['Biaya / Kontak (CPL)', acqLeads2 > 0 ? rpFull(acqCost / acqLeads2) : '–'],
+            ['Closing Akuisisi', f0(acqClose2)],
+            ['Closing Rate', acqLeads2 > 0 ? pct(acqClose2 / acqLeads2, 2) : '–'],
+            ['Omzet Sebelum Retur', rpFull(acqGross2)],
+            ['Est. Omset Real (Bersih)', rpFull(acqNet)]
+          ]),
+          cardKv('2. Middle Funnel — Trafik MP', (traf.baris.length ? traf.baris.length + ' hari-toko' : 'Kosong'), [
+            ['Pengunjung Produk (Kunjungan)', f0(traf.pengunjung || 0)],
+            ['Halaman Dilihat', f0(traf.halaman || 0) + (traf.halamanPerPengunjung != null ? ' (' + f2(traf.halamanPerPengunjung) + '/kunj)' : '')],
+            ['Klik Pencarian', f0(mpClicks)],
+            ['Pengunjung Keranjang', f0(mpCartUser) + (traf.rasioKeranjang != null ? ' (' + pct(traf.rasioKeranjang, 2) + ')' : '')],
+            ['Produk Masuk Keranjang', traf.produkMasukKeranjang == null ? '–' : f0(traf.produkMasukKeranjang)],
+            ['Pembeli Pesanan Dibuat', f0(mpBuyers) + (traf.conversionRateDibuat != null ? ' (CR ' + pct(traf.conversionRateDibuat, 2) + ')' : '')],
+            ['Pembeli Siap Dikirim', f0(mpReady)]
+          ]),
+          cardKv('3. Bottom Funnel — MP & CRM', 'Konversi & Retensi', [
+            ['Omzet Dibayar MP', rpFull(mpPaid)],
+            ['Retur & Refund MP', rpFull(mpRet) + (mpPaid > 0 ? ' (' + pct(mpRet / mpPaid, 2) + ')' : '')],
+            ['Omzet Bersih MP', rpFull(mpNet)],
+            ['Closing CRM', f0(crmClose2)],
+            ['Omzet CRM Dilaporkan', rpFull(crmNet)],
+            ['AOV CRM / Transaksi', crmClose2 > 0 ? rpFull(crmNet / crmClose2) : '–']
+          ])
+        ));
+      } else if (state.tab === 'cross') {
+        r.eqBox.hidden = true;
+        setNotice('Grafik & tabel di bawah menyandingkan tanggal kalender persis antar divisi tanpa menggeser baris kosong.', false);
+
+        var acqCostMap = colMap(acq.kolom, acq.baris, 'biaya');
+        var acqLeadMap = colMap(acq.kolom, acq.baris, 'lead');
+        var acqNetMap = colMap(acq.kolom, acq.baris, 'nOmzet');
+        var mpNetMap = colMap(mp.kolom, mp.baris, 'omzetBersih');
+        var crmNetMap = colMap(crm.kolom, crm.baris, 'omzet');
+        var trafByDate = {};
+        var tVisIdx = traf.kolom.indexOf('pengunjungProduk');
+        traf.baris.forEach(function (row) {
+          var dt = row[0], v = row[tVisIdx];
+          if (typeof v === 'number' && isFinite(v)) trafByDate[dt] = (trafByDate[dt] || 0) + v;
+        });
+
+        var daysList = [];
+        for (var d = 0; d < state.days; d++) daysList.push(shiftIso(start, d));
+        var cMap = {}, cByDay = {}, maxOmz = 10000;
+        daysList.forEach(function (dt, idx) {
+          var aN = Number(acqNetMap[dt] || 0), mN = Number(mpNetMap[dt] || 0), cN = Number(crmNetMap[dt] || 0);
+          var tot = aN + mN + cN;
+          if (tot > maxOmz) maxOmz = tot;
+          cMap[idx + 1] = { date: dt, aN: aN, mN: mN, cN: cN, tot: tot, cost: acqCostMap[dt], lead: acqLeadMap[dt], vis: trafByDate[dt] };
+          cByDay[idx + 1] = [aN, mN, cN];
+        });
+
+        var chHost = h('div', { class: 'chart' });
+        var chLeg = h('ul', { class: 'legend' });
+        var series = [
+          { color: 'var(--c-iklan)', label: 'Est. Bersih Akuisisi' },
+          { color: 'var(--c-mp)', label: 'Omzet Bersih MP' },
+          { color: 'var(--c-bersih)', label: 'Omzet CRM' }
+        ];
+        legend(chLeg, series);
+        r.body.appendChild(h('section', { class: 'panel' },
+          h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Perbandingan Omzet Harian Lintas Divisi' }), h('p', { class: 'p-sub', text: start + ' s/d ' + end + ' (kalender WIB).' })), chLeg),
+          chHost
+        ));
+        pg.redraws = [function () {
+          stackedChart(chHost, {
+            n: daysList.length, last: daysList.length, max: maxOmz, height: 220, fmtTick: rpShort, aria: 'Omzet harian lintas divisi',
+            byDay: cByDay, series: series,
+            has: function (idx) { return cMap[idx] && cMap[idx].tot > 0; },
+            tip: function (idx) {
+              var x = cMap[idx]; if (!x) return null;
+              return {
+                title: x.date,
+                rows: [
+                  { color: 'var(--c-iklan)', label: 'Akuisisi Bersih', value: rpFull(x.aN) },
+                  { color: 'var(--c-mp)', label: 'Marketplace Bersih', value: rpFull(x.mN) },
+                  { color: 'var(--c-bersih)', label: 'CRM', value: rpFull(x.cN) }
+                ],
+                foot: [
+                  { label: 'Total Omzet Bersih', value: rpFull(x.tot) },
+                  { label: 'Pengunjung ADV', value: x.vis == null ? '–' : f0(x.vis) }
+                ]
+              };
+            }
+          });
+        }];
+        pg.draw();
+
+        var tbody = h('tbody', null, daysList.slice().reverse().map(function (dt) {
+          var dayActs = acts.filter(function (a) { return a[1] <= dt && a[2] >= dt; }).map(function (a) { return a[7]; });
+          return h('tr', null,
+            h('td', { text: dt }),
+            h('td', { text: acqCostMap[dt] == null ? '–' : rpShort(acqCostMap[dt]) }),
+            h('td', { text: acqLeadMap[dt] == null ? '–' : f0(acqLeadMap[dt]) }),
+            h('td', { text: trafByDate[dt] == null ? '–' : f0(trafByDate[dt]) }),
+            h('td', { text: mpNetMap[dt] == null ? '–' : rpShort(mpNetMap[dt]) }),
+            h('td', { text: crmNetMap[dt] == null ? '–' : rpShort(crmNetMap[dt]) }),
+            h('td', { text: dayActs.length ? dayActs.join(' • ') : '–' })
+          );
+        }));
+        r.body.appendChild(h('section', { class: 'panel stack' },
+          h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Tabel Sinkronisasi Kalender Harian' }), h('p', { class: 'p-sub', text: 'Menampilkan biaya Akuisisi, Lead CS, Pengunjung ADV, Omzet Bersih MP, CRM, dan event Aktivitas Marketing.' }))),
+          h('div', { class: 'tscroll' }, h('table', { class: 'wide' },
+            h('thead', null, h('tr', null, ['Tanggal', 'Biaya Acq', 'Lead CS', 'Trafik ADV', 'Bersih MP', 'Omzet CRM', 'Aktivitas Marketing'].map(function (t) { return h('th', { text: t }); }))),
+            tbody
+          ))
+        ));
+      } else if (state.tab === 'lag') {
+        r.eqBox.hidden = true;
+        var lags = rep.korelasiBiayaIklanAkuisisiDanPengunjung || [];
+        setNotice('Korelasi Pearson deskriptif antar biaya iklan Akuisisi (hari H) dan Pengunjung Produk ADV (H+n). Minimal 28 pasang tanggal lengkap untuk seluruh toko pada filter. r bukan persentase kontribusi kausal.', false);
+        if (!lags.length) {
+          r.body.appendChild(h('section', { class: 'panel stack' },
+            h('h2', { text: 'Korelasi & Lag Belum Tersedia' }),
+            h('p', { class: 'p-sub', text: 'Pastikan data Akuisisi dan unggahan Trafik ADV tersedia pada periode ' + start + ' s/d ' + end + '.' })
+          ));
+          return;
+        }
+        r.body.appendChild(h('div', { class: 'mi-grid3' }, lags.map(function (lg) {
+          return cardKv('Lag H+' + lg.jedaHari, 'n = ' + f0(lg.pasangan), [
+            ['Pearson r', lg.r == null ? 'Belum cukup' : String(lg.r)],
+            ['Pasangan Tanggal Lengkap', f0(lg.pasangan) + ' hari'],
+            ['Interpretasi Deskriptif', corrStrength(lg.r)]
+          ]);
+        })));
+        r.body.appendChild(h('section', { class: 'panel stack' },
+          h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Roadmap Tahap 4 — Ekspansi Statistik Lanjutan' }), h('p', { class: 'p-sub', text: 'Tahap 4 akan menambahkan Spearman rank correlation, rentang lag H+0 s/d H+30, rolling correlation, perbandingan sebelum-sesudah aktivitas, dan analisis per varian.' })))
+        ));
+      } else if (state.tab === 'sim') {
+        r.eqBox.hidden = true;
+        setNotice('Tahap 5 (Model Elastisitas) belum diestimasi, sehingga estimasi dampak simulasi budget masih dikunci agar sistem tidak menghasilkan angka proyeksi palsu tanpa validasi statistik.', true);
+        var slider = h('input', { type: 'range', class: 'mi-slider', min: '-50', max: '50', step: '10', value: String(state.simPct) });
+        var simValLbl = h('b', { text: (state.simPct > 0 ? '+' : '') + state.simPct + '%' });
+        var simBudgetLbl = h('b', { text: rpFull(Math.round(acqCost * (1 + state.simPct / 100))) });
+        var simDeltaLbl = h('b', { text: rpFull(Math.round(acqCost * (state.simPct / 100))) });
+        slider.addEventListener('input', function () {
+          state.simPct = Number(slider.value) || 0;
+          simValLbl.textContent = (state.simPct > 0 ? '+' : '') + state.simPct + '%';
+          simBudgetLbl.textContent = rpFull(Math.round(acqCost * (1 + state.simPct / 100)));
+          simDeltaLbl.textContent = rpFull(Math.round(acqCost * (state.simPct / 100)));
+        });
+        r.body.appendChild(h('section', { class: 'panel stack' },
+          h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Simulasi Perubahan Budget Akuisisi (Preview Tahap 6)' }), h('p', { class: 'p-sub', text: 'Baseline periode ' + start + ' s/d ' + end + ' (biaya iklan Akuisisi aktual: ' + rpFull(acqCost) + ').' }))),
+          h('label', { class: 'ev-field' },
+            h('span', null, 'Uji Skenario Perubahan Budget: ', simValLbl),
+            slider
+          ),
+          h('div', { class: 'mi-grid3' },
+            cardKv('Skenario Biaya Baru', (state.simPct > 0 ? '+' : '') + state.simPct + '%', [
+              ['Biaya Aktual (' + state.days + ' hari)', rpFull(acqCost)],
+              ['Proyeksi Biaya Skenario', simBudgetLbl],
+              ['Selisih Budget', simDeltaLbl]
+            ]),
+            cardKv('Estimasi Dampak Trafik & MP', 'Menunggu Tahap 5', [
+              ['Perubahan Trafik MP', 'Terkunci (butuh model elastisitas)'],
+              ['Perubahan Omzet MP', 'Terkunci (butuh model elastisitas)'],
+              ['Perubahan Omzet CRM', 'Terkunci (butuh model elastisitas)']
+            ]),
+            cardKv('Syarat Aktivasi Simulator', 'Tahap 5 -> Tahap 6', [
+              ['Model Log-Log / Distributed Lag', 'Belum dibangun (Tahap 5)'],
+              ['Kontrol Pengganggu', 'Payday, tanggal kembar, promo, stok'],
+              ['Cakupan Trafik Toko', (Z.trafficStores ? Z.trafficStores().length : 0) + ' toko ADV terunggah']
+            ])
+          )
+        ));
+      } else if (state.tab === 'activity') {
+        r.eqBox.hidden = true;
+        setNotice('Riwayat Aktivitas Marketing terhubung ke KV, sheet "Aktivitas Marketing", dan tab "Aktivitas" pada Zymuno AI Knowledge.', false);
+        var openActBtn = h('button', {
+          type: 'button', class: 'btn sp-btn-pri',
+          onclick: function () {
+            var btn = document.querySelector('#nav button[data-p="aktivitas"]');
+            if (btn) btn.click();
+          }
+        }, '+ Catat / Kelola Aktivitas & Activity Log →');
+        r.body.appendChild(h('section', { class: 'panel stack' },
+          h('div', { class: 'p-head' },
+            h('div', null, h('h2', { text: 'Aktivitas Marketing Tercatat (' + f0(state.activities.length) + ')' }), h('p', { class: 'p-sub', text: 'Menampilkan catatan terbaru. Gunakan editor penuh untuk menambah, mengubah, menghapus, atau melihat Activity Log.' })),
+            openActBtn
+          ),
+          state.activities.length
+            ? h('div', { class: 'stack' }, state.activities.slice(0, 10).map(function (a) {
+              return h('div', { class: 'sp-shop-row' },
+                h('div', { class: 'sp-shop-meta' },
+                  h('b', { text: a.activityType + ' (' + a.startDate + (a.endDate && a.endDate !== a.startDate ? ' s/d ' + a.endDate : '') + ')' }),
+                  h('small', { text: [a.division, a.marketplace, a.store, a.beforeState ? ('Sebelum: ' + a.beforeState) : '', a.afterState ? ('Sesudah: ' + a.afterState) : ''].filter(Boolean).join(' • ') })
+                ),
+                h('button', {
+                  type: 'button', class: 'btn',
+                  onclick: function () {
+                    if (typeof Z.openAI === 'function') Z.openAI('chat', 'all', '', [shiftIso(a.startDate, -7), shiftIso(a.endDate || a.startDate, 7) > today ? today : shiftIso(a.endDate || a.startDate, 7)]);
+                  }
+                }, '✦ Analisis di AI Center')
+              );
+            }))
+            : h('p', { class: 'p-sub', text: 'Belum ada aktivitas marketing tercatat. Klik tombol di kanan atas untuk mencatat aktivitas pertama.' })
+        ));
+      } else {
+        // AI Center submenu
+        r.eqBox.hidden = true;
+        setNotice('Gunakan AI Center (atau ikon chat melayang di pojok kanan bawah) untuk menyusun prompt berbasis angka Data Entry + Aktivitas, lalu analisis di Custom Gem Gemini pribadi.', false);
+        r.body.appendChild(h('section', { class: 'panel stack' },
+          h('div', { class: 'p-head' },
+            h('div', null, h('h2', { text: 'AI Center — 10 Pertanyaan Manajemen Zymuno' }), h('p', { class: 'p-sub', text: 'Klik salah satu pertanyaan di bawah untuk langsung membuka AI Center pada rentang ' + start + ' s/d ' + end + '.' })),
+            h('button', { type: 'button', class: 'btn sp-btn-pri', onclick: function () { if (typeof Z.openAI === 'function') Z.openAI('chat', 'all', '', [start, end]); } }, '✦ Buka AI Center')
+          ),
+          h('div', { class: 'mi-qgrid' }, MGMT_QUESTIONS.map(function (qText, idx) {
+            return h('button', {
+              type: 'button', class: 'mi-qbtn',
+              text: (idx + 1) + '. ' + qText,
+              onclick: function () {
+                if (typeof Z.openAI !== 'function') return;
+                Z.openAI('chat', 'all', '', [start, end]).then(function () {
+                  var ta = document.querySelector('#ai-desk textarea');
+                  if (ta) { ta.value = qText; ta.dispatchEvent(new Event('input')); ta.focus(); }
+                });
+              }
+            });
+          }))
+        ));
+      }
+    }
+
+    pg.draw = function () { pg.redraws.forEach(function (fn) { fn(); }); };
+    pg.render = function () { renderAll(false); };
+    return pg;
+  })();
+  pages['intelligence'] = intelligencePage;
+})(window.ZymunoApp);

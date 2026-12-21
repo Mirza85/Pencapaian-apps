@@ -52,7 +52,7 @@
   var aktivitasPage = (function () {
     var pg = { id: 'aktivitas', nav: 'aktivitas', r: {}, redraws: [] };
     pg.el = h('section', { class: 'page', 'data-page': 'aktivitas', hidden: true });
-    var state = { items: [], updatedAt: '', isDemo: false, loading: false, saving: false, editId: '', month: 'all', division: 'all', store: 'all', query: '' };
+    var state = { items: [], logs: [], updatedAt: '', isDemo: false, loading: false, saving: false, editId: '', month: 'all', division: 'all', store: 'all', query: '' };
 
     pageShell(pg, 'Aktivitas Marketing', {
       month: false, basis: false,
@@ -92,7 +92,8 @@
     r.eqBox = h('section', { class: 'eq', 'aria-label': 'Ringkasan Aktivitas' }, tileEl(pg, 'A1'), tileEl(pg, 'A2', '•'), tileEl(pg, 'A3', '→'));
     r.formPanel = h('section', { class: 'panel stack', hidden: true });
     r.listPanel = h('section', { class: 'panel stack' });
-    r.content.appendChild(h('div', { class: 'stack' }, r.msgBox, r.eqBox, r.formPanel, r.listPanel));
+    r.logPanel = h('section', { class: 'panel stack' });
+    r.content.appendChild(h('div', { class: 'stack' }, r.msgBox, r.eqBox, r.formPanel, r.listPanel, r.logPanel));
 
     function setBanner(text, isErr) {
       if (!text) { r.msgBox.hidden = true; return; }
@@ -215,6 +216,7 @@
           }).then(function (res) {
             state.editId = '';
             state.items = res.items || state.items;
+            state.logs = res.logs || state.logs;
             state.updatedAt = res.updatedAt || new Date().toISOString();
             if (Z.DATA) Z.DATA.aktivitas = state.items;
             var shNote = res.sheetSync && res.sheetSync.ok
@@ -331,6 +333,7 @@
               hy.deleteMarketingActivity(it.id).then(function (res) {
                 if (state.editId === it.id) state.editId = '';
                 state.items = res.items || [];
+                state.logs = res.logs || state.logs;
                 state.updatedAt = res.updatedAt || '';
                 if (Z.DATA) Z.DATA.aktivitas = state.items;
                 setStatus(pg, false, 'Aktivitas dihapus & arsip diperbarui.');
@@ -363,6 +366,40 @@
         ));
       });
       r.listPanel.appendChild(cards);
+      renderLogPanel();
+    }
+
+    function renderLogPanel() {
+      clear(r.logPanel);
+      var logs = state.logs || [];
+      r.logPanel.appendChild(h('div', { class: 'p-head' },
+        h('div', null,
+          h('h2', { text: 'Activity Log — Riwayat Input & Perubahan (' + f0(logs.length) + ')' }),
+          h('p', { class: 'p-sub', text: 'Setiap input, edit, hapus, dan sinkronisasi aktivitas tercatat otomatis ke KV & sheet "Activity Log" di Data Zymuno Apps V2.' })
+        )
+      ));
+      if (!logs.length) {
+        r.logPanel.appendChild(h('p', { class: 'p-sub', text: 'Belum ada riwayat perubahan aktivitas tercatat.' }));
+        return;
+      }
+      var tbody = h('tbody', null, logs.slice(0, 50).map(function (lg) {
+        return h('tr', null,
+          h('td', { text: fmtWibTs(lg.timestamp) }),
+          h('td', null, h('span', { class: 'sp-cat-tag', text: lg.action || 'CREATE' })),
+          h('td', { text: lg.activityId || '–' }),
+          h('td', { text: lg.activityType || '–' }),
+          h('td', { text: (lg.startDate || '–') + (lg.endDate && lg.endDate !== lg.startDate ? ' s/d ' + lg.endDate : '') }),
+          h('td', { text: (lg.division || 'Semua') + ' • ' + (lg.store || 'Semua') }),
+          h('td', { text: lg.actor || 'Admin' }),
+          h('td', { text: lg.detail || '–' })
+        );
+      }));
+      r.logPanel.appendChild(h('div', { class: 'tscroll' },
+        h('table', { class: 'wide' },
+          h('thead', null, h('tr', null, ['Waktu (WIB)', 'Aksi', 'ID Aktivitas', 'Jenis Aktivitas', 'Periode', 'Divisi & Toko', 'Oleh', 'Detail'].map(function (t) { return h('th', { text: t }); }))),
+          tbody
+        )
+      ));
     }
 
     function runSyncSheet() {
@@ -375,7 +412,8 @@
         r.sheetSyncBtn.textContent = 'Sinkron ke Sheet';
         var sh = res && res.sheetSync;
         if (sh && sh.ok) {
-          setStatus(pg, false, 'Sinkron Google Sheet OK (' + f0(sh.synced || state.items.length) + ' aktivitas di "' + (sh.sheetName || 'Aktivitas Marketing') + '").');
+          if (res.logs) { state.logs = res.logs; renderLogPanel(); }
+          setStatus(pg, false, 'Sinkron Google Sheet OK (' + f0(sh.synced || state.items.length) + ' aktivitas, ' + f0(sh.logsSynced || (state.logs || []).length) + ' log).');
           setBanner('', false);
         } else {
           setBanner((sh && sh.error) || 'Web App URL Apps Script belum terhubung atau belum di-deploy ulang.', true);
@@ -400,6 +438,7 @@
       setStatus(pg, false, 'Memuat riwayat aktivitas marketing...');
       hy.getMarketingActivities(!!force).then(function (res) {
         state.items = (res && res.items) || [];
+        state.logs = (res && res.logs) || [];
         state.updatedAt = (res && res.updatedAt) || '';
         state.isDemo = !!(res && res.isDemo);
         if (Z.DATA && !state.isDemo) Z.DATA.aktivitas = state.items;

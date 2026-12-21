@@ -28,6 +28,7 @@ const KV_KEYS = {
   AUTH_PRESENCE: 'auth:presence',
   SKU_INDEX: 'shopee:sku:index',
   MARKETING_ACTIVITIES: 'marketing:activities',
+  MARKETING_ACTIVITY_LOGS: 'marketing:activity_logs',
 };
 
 const PRESENCE_TTL_MS = 5 * 60 * 1000;
@@ -1335,10 +1336,10 @@ async function handleApi(request, url, env) {
     if (request.method === 'GET') {
       if (session.role === 'reviewer') {
         const demo = buildDemoMarketingActivities();
-        return jsonRes({ ok: true, isDemo: true, items: demo, updatedAt: '2026-12-20T09:00:00Z' });
+        return jsonRes({ ok: true, isDemo: true, items: demo, logs: buildDemoActivityLogs(), updatedAt: '2026-12-20T09:00:00Z' });
       }
-      const store = await readMarketingActivityStore(env);
-      return jsonRes({ ok: true, isDemo: false, items: store.items, updatedAt: store.updatedAt || '' });
+      const [store, logStore] = await Promise.all([readMarketingActivityStore(env), readMarketingActivityLogs(env)]);
+      return jsonRes({ ok: true, isDemo: false, items: store.items, logs: logStore.logs, updatedAt: store.updatedAt || '' });
     }
     if (session.role !== 'admin') {
       return jsonRes({ ok: false, error: 'Hanya Admin yang dapat menambah, mengubah, atau menghapus aktivitas marketing.' }, 403);
@@ -1348,8 +1349,16 @@ async function handleApi(request, url, env) {
       try { body = await request.json(); } catch { return jsonRes({ ok: false, error: 'Payload aktivitas tidak valid.' }, 400); }
       const store = await readMarketingActivityStore(env);
       if (body.action === 'sync_sheet') {
-        const sheetSync = await mirrorMarketingActivitiesToSheet(env, store.items);
-        return jsonRes({ ok: true, items: store.items, updatedAt: store.updatedAt, sheetSync });
+        const logs = await appendMarketingActivityLog(env, session, 'SYNC_SHEET', {
+          id: '-',
+          activityType: 'Sinkronisasi Manual ke Sheet',
+          startDate: new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10),
+          endDate: new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10),
+          division: 'Semua Divisi',
+          store: 'Semua Toko',
+        }, 'Sinkron ulang ' + store.items.length + ' aktivitas ke Google Sheet');
+        const sheetSync = await mirrorMarketingActivitiesToSheet(env, store.items, logs);
+        return jsonRes({ ok: true, items: store.items, logs, updatedAt: store.updatedAt, sheetSync });
       }
       const existing = body.id ? store.items.find((x) => String(x.id) === String(body.id)) : null;
       const item = normalizeMarketingActivity(body, session, existing);
@@ -1359,21 +1368,28 @@ async function handleApi(request, url, env) {
       nextItems.sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || '')) || String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
       const nextStore = { items: nextItems.slice(0, 1000), updatedAt: new Date().toISOString() };
       await kvPutJson(env, KV_KEYS.MARKETING_ACTIVITIES, nextStore);
-      const sheetSync = await mirrorMarketingActivitiesToSheet(env, nextStore.items);
-      return jsonRes({ ok: true, item, items: nextStore.items, updatedAt: nextStore.updatedAt, sheetSync });
+      const actionType = existing ? 'UPDATE' : 'CREATE';
+      const detail = existing
+        ? `Diubah (${existing.activityType} -> ${item.activityType}; ${item.beforeState || '-'} -> ${item.afterState || '-'})`
+        : `Ditambahkan (${item.beforeState || '-'} -> ${item.afterState || '-'})`;
+      const logs = await appendMarketingActivityLog(env, session, actionType, item, detail);
+      const sheetSync = await mirrorMarketingActivitiesToSheet(env, nextStore.items, logs);
+      return jsonRes({ ok: true, item, items: nextStore.items, logs, updatedAt: nextStore.updatedAt, sheetSync });
     }
     if (request.method === 'DELETE') {
       const id = String(url.searchParams.get('id') || '').trim();
       if (!id) return jsonRes({ ok: false, error: 'ID aktivitas wajib diisi.' }, 400);
       const store = await readMarketingActivityStore(env);
-      const nextItems = store.items.filter((x) => String(x.id) !== id);
-      if (nextItems.length === store.items.length) {
+      const target = store.items.find((x) => String(x.id) === id);
+      if (!target) {
         return jsonRes({ ok: false, error: 'Aktivitas tidak ditemukan.' }, 404);
       }
+      const nextItems = store.items.filter((x) => String(x.id) !== id);
       const nextStore = { items: nextItems, updatedAt: new Date().toISOString() };
       await kvPutJson(env, KV_KEYS.MARKETING_ACTIVITIES, nextStore);
-      const sheetSync = await mirrorMarketingActivitiesToSheet(env, nextStore.items);
-      return jsonRes({ ok: true, removed: id, items: nextStore.items, updatedAt: nextStore.updatedAt, sheetSync });
+      const logs = await appendMarketingActivityLog(env, session, 'DELETE', target, `Dihapus (${target.activityType} ${target.startDate})`);
+      const sheetSync = await mirrorMarketingActivitiesToSheet(env, nextStore.items, logs);
+      return jsonRes({ ok: true, removed: id, items: nextStore.items, logs, updatedAt: nextStore.updatedAt, sheetSync });
     }
   }
 
@@ -1437,7 +1453,34 @@ function normalizeMarketingActivity(raw, session, existing) {
   };
 }
 
-async function mirrorMarketingActivitiesToSheet(env, items) {
+async function readMarketingActivityLogs(env) {
+  const raw = await kvGetJson(env, KV_KEYS.MARKETING_ACTIVITY_LOGS, { logs: [] });
+  const logs = Array.isArray(raw && raw.logs) ? raw.logs : [];
+  return { logs };
+}
+
+async function appendMarketingActivityLog(env, session, action, item, detail) {
+  const store = await readMarketingActivityLogs(env);
+  const nowIso = new Date().toISOString();
+  const entry = {
+    id: 'LOG-' + nowIso.slice(0, 10).replace(/-/g, '') + '-' + crypto.randomUUID().slice(0, 6).toUpperCase(),
+    timestamp: nowIso,
+    action: String(action || 'CREATE').toUpperCase(),
+    activityId: String((item && item.id) || ''),
+    activityType: String((item && item.activityType) || ''),
+    startDate: String((item && item.startDate) || ''),
+    endDate: String((item && (item.endDate || item.startDate)) || ''),
+    division: String((item && item.division) || 'Semua Divisi'),
+    store: String((item && item.store) || 'Semua Toko'),
+    actor: String((session && (session.displayName || session.username || session.email)) || 'Admin').slice(0, 80),
+    detail: String(detail || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 320),
+  };
+  const next = [entry, ...store.logs].slice(0, 1500);
+  await kvPutJson(env, KV_KEYS.MARKETING_ACTIVITY_LOGS, { logs: next });
+  return next;
+}
+
+async function mirrorMarketingActivitiesToSheet(env, items, logs = null) {
   if (!env.SHOPEE_SHEET_URL) return { ok: false, skipped: true };
   try {
     const url = new URL(env.SHOPEE_SHEET_URL);
@@ -1451,16 +1494,43 @@ async function mirrorMarketingActivitiesToSheet(env, items) {
       body: JSON.stringify({
         action: 'syncMarketingActivities',
         apiKey: env.SHOPEE_SHEET_KEY || '',
-        payload: { activities: Array.isArray(items) ? items : [] },
+        payload: {
+          activities: Array.isArray(items) ? items : [],
+          logs: Array.isArray(logs) ? logs : undefined,
+        },
       }),
     });
     if (!resp.ok) return { ok: false, error: 'HTTP ' + resp.status };
     const body = await resp.json().catch(() => null);
     if (!body || !body.ok) return { ok: false, error: (body && body.error) || 'Gagal menulis sheet Aktivitas.' };
-    return { ok: true, synced: Number(body.synced || 0), sheetName: body.sheetName || 'Aktivitas Marketing' };
+    return {
+      ok: true,
+      synced: Number(body.synced || 0),
+      logsSynced: Number(body.logsSynced || 0),
+      sheetName: body.sheetName || 'Aktivitas Marketing',
+      logSheetName: body.logSheetName || 'Activity Log',
+    };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+function buildDemoActivityLogs() {
+  return [
+    {
+      id: 'LOG-DEMO-01',
+      timestamp: '2026-12-14T08:15:00Z',
+      action: 'CREATE',
+      activityId: 'ACT-DEMO-01',
+      activityType: 'Nonaktifkan Promo XTRA',
+      startDate: '2026-12-14',
+      endDate: '2026-12-20',
+      division: 'Marketplace',
+      store: 'Zymuno.id',
+      actor: 'Tim Zymuno',
+      detail: 'Simulasi log input aktivitas untuk Reviewer Sandbox.',
+    },
+  ];
 }
 
 function buildDemoMarketingActivities() {

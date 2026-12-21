@@ -20,6 +20,8 @@
     $('#z-drawer').close();
     Z.openAI('chat');
   };
+  const aiFab=$('#ai-fab');
+  if(aiFab)aiFab.onclick=()=>{Z.openAI('chat');};
   Z.openAI=async function(tab,shop='all',month='',range){
     const hy=window.ZymunoHybrid,token=hy.getSession()?.token;
     if(!token||hy.isReviewerRole())return;

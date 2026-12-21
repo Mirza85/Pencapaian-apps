@@ -1197,10 +1197,10 @@
     }
     return res;
   }
-  async function mirrorActivitiesViaAppsScript(items) {
+  async function mirrorActivitiesViaAppsScript(items, logs) {
     if (!isAdminRole() || !getConfig().appsScriptUrl) return null;
     try {
-      const shRes = await apiPost('syncMarketingActivities', { activities: items || [] });
+      const shRes = await apiPost('syncMarketingActivities', { activities: items || [], logs: Array.isArray(logs) ? logs : undefined });
       return shRes && shRes.ok ? shRes : { ok: false, error: (shRes && shRes.error) || 'Gagal tulis sheet.' };
     } catch (e) {
       return { ok: false, error: e && e.message ? e.message : String(e) };
@@ -1212,7 +1212,7 @@
       body: JSON.stringify(activity || {}),
     });
     if ((!res.sheetSync || !res.sheetSync.ok) && isAdminRole() && getConfig().appsScriptUrl) {
-      const fallback = await mirrorActivitiesViaAppsScript(res.items || []);
+      const fallback = await mirrorActivitiesViaAppsScript(res.items || [], res.logs);
       if (fallback) res.sheetSync = fallback;
     }
     return res;
@@ -1222,7 +1222,7 @@
       method: 'DELETE',
     });
     if ((!res.sheetSync || !res.sheetSync.ok) && isAdminRole() && getConfig().appsScriptUrl) {
-      const fallback = await mirrorActivitiesViaAppsScript(res.items || []);
+      const fallback = await mirrorActivitiesViaAppsScript(res.items || [], res.logs);
       if (fallback) res.sheetSync = fallback;
     }
     return res;
@@ -1233,7 +1233,7 @@
       body: JSON.stringify({ action: 'sync_sheet' }),
     });
     if ((!res.sheetSync || !res.sheetSync.ok) && isAdminRole() && getConfig().appsScriptUrl) {
-      const fallback = await mirrorActivitiesViaAppsScript(res.items || []);
+      const fallback = await mirrorActivitiesViaAppsScript(res.items || [], res.logs);
       if (fallback) res.sheetSync = fallback;
     }
     return res;

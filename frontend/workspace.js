@@ -4,6 +4,7 @@
   const { $, h, icon, clear } = Z;
   const groups = [
     ['Dashboard', ['overview', 'kontribusi']],
+    ['Intelligence', ['intelligence']],
     ['Performa bisnis', ['marketplace', 'iklan', 'akuisisi', 'crm']],
     ['Analisis produk', ['tinjauan', 'varian', 'database-sku']],
     ['Perencanaan', ['estimasi', 'evaluasi', 'aktivitas']],

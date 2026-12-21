@@ -38,6 +38,7 @@ const CONFIG = {
   SHEET_SHOPEE_SKU: 'Shopee API SKU',
   SHEET_USERS: 'Manajemen Akun',
   SHEET_MARKETING_ACTIVITIES: 'Aktivitas Marketing',
+  SHEET_MARKETING_ACTIVITY_LOGS: 'Activity Log',
   // Opsional: isi ID folder Google Drive tujuan arsip file upload. Jika kosong, folder dibuat otomatis.
   DRIVE_FOLDER_ID: '',
   DRIVE_FOLDER_NAME: 'Zymuno - Upload Tinjauan Produk',
@@ -151,6 +152,12 @@ function dispatchApiAction_(action, payload) {
   }
   if (act === 'syncMarketingActivities') {
     return syncMarketingActivities_(p);
+  }
+  if (act === 'getMarketingActivityLogs') {
+    return getMarketingActivityLogs_();
+  }
+  if (act === 'syncMarketingActivityLogs') {
+    return syncMarketingActivityLogs_(p);
   }
   throw new Error('Action tidak dikenal: ' + act);
 }
@@ -2198,8 +2205,98 @@ function getMarketingActivities_() {
   return { ok: true, items: items };
 }
 
+const MARKETING_ACTIVITY_LOG_HEADERS = [
+  'id', 'timestamp', 'action', 'activityId', 'activityType',
+  'startDate', 'endDate', 'division', 'store', 'actor', 'detail'
+];
+
+function activityLogSheet_() {
+  const ss = openSpreadsheet_();
+  const name = CONFIG.SHEET_MARKETING_ACTIVITY_LOGS || 'Activity Log';
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name);
+  }
+  const width = MARKETING_ACTIVITY_LOG_HEADERS.length;
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, width).setValues([MARKETING_ACTIVITY_LOG_HEADERS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  } else if (sh.getLastColumn() < width) {
+    sh.getRange(1, 1, 1, width).setValues([MARKETING_ACTIVITY_LOG_HEADERS]).setFontWeight('bold');
+  }
+  return sh;
+}
+
+function writeMarketingActivityLogsSheet_(logs) {
+  const sh = activityLogSheet_();
+  const width = MARKETING_ACTIVITY_LOG_HEADERS.length;
+  const lastRow = sh.getLastRow();
+  if (lastRow > 1) {
+    sh.getRange(2, 1, lastRow - 1, width).clearContent();
+  }
+  const rows = (Array.isArray(logs) ? logs : [])
+    .filter(function (l) { return l && (l.id || l.action); })
+    .map(function (l) {
+      return [
+        safeArchiveCell_(l.id || ''),
+        safeArchiveCell_(l.timestamp || ''),
+        safeArchiveCell_(l.action || ''),
+        safeArchiveCell_(l.activityId || ''),
+        safeArchiveCell_(l.activityType || ''),
+        safeArchiveCell_(l.startDate || ''),
+        safeArchiveCell_(l.endDate || ''),
+        safeArchiveCell_(l.division || ''),
+        safeArchiveCell_(l.store || ''),
+        safeArchiveCell_(l.actor || ''),
+        safeArchiveCell_(l.detail || '')
+      ];
+    });
+  if (rows.length) {
+    sh.getRange(2, 1, rows.length, width).setValues(rows);
+  }
+  return { synced: rows.length, sheetName: sh.getName() };
+}
+
+function getMarketingActivityLogs_() {
+  const ss = openSpreadsheet_();
+  const name = CONFIG.SHEET_MARKETING_ACTIVITY_LOGS || 'Activity Log';
+  const sh = ss.getSheetByName(name);
+  if (!sh || sh.getLastRow() <= 1) {
+    return { ok: true, logs: [] };
+  }
+  const rows = readValues_(sh, ss.getSpreadsheetTimeZone());
+  const headers = rows[0].map(function (h) { return String(h || '').trim(); });
+  const logs = [];
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row[0] && !row[1]) continue;
+    const obj = {};
+    headers.forEach(function (h, idx) {
+      if (!h) return;
+      const raw = row[idx];
+      obj[h] = typeof raw === 'string' ? raw.replace(/^'(?=[=+@\-])/, '').trim() : String(raw == null ? '' : raw);
+    });
+    logs.push(obj);
+  }
+  return { ok: true, logs: logs };
+}
+
+function syncMarketingActivityLogs_(body) {
+  const incoming = body && Array.isArray(body.logs) ? body.logs : [];
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    const res = writeMarketingActivityLogsSheet_(incoming);
+    SpreadsheetApp.flush();
+    return { ok: true, synced: res.synced, sheetName: res.sheetName };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function syncMarketingActivities_(body) {
   const incoming = body && Array.isArray(body.activities) ? body.activities : [];
+  const incomingLogs = body && Array.isArray(body.logs) ? body.logs : null;
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -2233,8 +2330,18 @@ function syncMarketingActivities_(body) {
     if (rows.length) {
       sh.getRange(2, 1, rows.length, width).setValues(rows);
     }
+    let logRes = { synced: 0, sheetName: CONFIG.SHEET_MARKETING_ACTIVITY_LOGS || 'Activity Log' };
+    if (incomingLogs) {
+      logRes = writeMarketingActivityLogsSheet_(incomingLogs);
+    }
     SpreadsheetApp.flush();
-    return { ok: true, synced: rows.length, sheetName: sh.getName() };
+    return {
+      ok: true,
+      synced: rows.length,
+      sheetName: sh.getName(),
+      logsSynced: logRes.synced,
+      logSheetName: logRes.sheetName
+    };
   } finally {
     lock.releaseLock();
   }

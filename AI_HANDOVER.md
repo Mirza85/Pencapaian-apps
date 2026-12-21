@@ -4,12 +4,12 @@
 
 ## 1. Current Repository Baseline
 - **Last Codex Commit:** `176e33e414592f9de565ab14680df5a7f7654cb0` (*Separate paid Data Entry revenue and net after returns from Shopee advertising GMV*)
-- **Current Milestone Completed:** **TAHAP 2 — Marketing Activity Timeline** (by Antigravity, 2026-12-21)
+- **Current Milestone Completed:** **TAHAP 3 — Dashboard Marketing Intelligence + Activity Log + Floating AI Center** (by Antigravity, 2026-12-21)
 
 ## 2. Roadmap Progress
 - [x] **TAHAP 1 — Audit dan Penyempurnaan AI Knowledge & Custom Gem**
 - [x] **TAHAP 2 — Marketing Activity Timeline**
-- [ ] **TAHAP 3 — Dashboard Marketing Intelligence (7 Submenus)**
+- [x] **TAHAP 3 — Dashboard Marketing Intelligence (7 Submenus)**
 - [ ] **TAHAP 4 — Cross-Channel Analytics (Pearson, Spearman, Lag H+0..H+30, Rolling, Before/After)**
 - [ ] **TAHAP 5 — Marketing Elasticity Model**
 - [ ] **TAHAP 6 — Interactive Budget Simulator**
@@ -54,7 +54,17 @@
   - `Z.funnelBrief` now includes overlapping marketing activities (`report.aktivitasMarketing`); `gemini.js` loads activities into AI Center and displays `Aktivitas` update timestamp.
   - Pre-created **`Aktivitas Marketing`** in `Data Zymuno Apps V2` and connected **`Aktivitas`** (`gid=829862043`) in `Zymuno AI Knowledge` via `IMPORTRANGE`, plus added `Tab Aktivitas` to `Panduan`.
 
-## 5. Known Constraints & Caveats for Next Developer (TAHAP 3+)
+## 5. TAHAP 3 + Activity Log & Floating AI Center (2026-12-21)
+- **Activity Audit Log (`backend/worker.js`, `backend/Code.gs`, `frontend/pages/aktivitas.js`):**
+  - Added immutable audit log store `KV_KEYS.MARKETING_ACTIVITY_LOGS` (`marketing:activity_logs`) tracking every `CREATE`, `UPDATE`, `DELETE`, and `SYNC_SHEET` action with `actor`, `timestamp`, `activityId`, and `detail`.
+  - Pre-created sheet **`Activity Log`** (`A1:K1`) in `Data Zymuno Apps V2` and added `syncMarketingActivityLogs_` / `getMarketingActivityLogs_` in `Code.gs`; `syncMarketingActivities_` atomically mirrors both `Aktivitas Marketing` and `Activity Log`.
+  - Added UI table panel **Activity Log — Riwayat Input & Perubahan** on `Aktivitas Marketing`.
+- **Floating Chat AI Center (`frontend/index.html`, `frontend/gemini.css`, `frontend/pages/gemini.js`, `frontend/app-shell.js`):**
+  - Added fixed bottom-right hover-expanding chat FAB (`#ai-fab`) opening `Z.openAI('chat')`, visible for `admin` & `member` and hidden on logout or `reviewer` role.
+- **Marketing Intelligence Dashboard (`frontend/pages/intelligence.js`, `frontend/workspace.js`, `frontend/workspace.css`):**
+  - Added **`Intelligence` → `Marketing Intelligence`** page matching existing Linear/Notion theme tokens (`Essential`, `For Men`, `For Femme`, light/dark) with 7 submenus: `Executive Summary`, `Marketing Funnel`, `Cross-Channel Analysis`, `Correlation & Lag`, `Budget Simulation` (safely locked pending Tahap 5 elasticity model), `Marketing Activity`, and `AI Center` (10 management question quick-launchers).
+
+## 6. Known Constraints & Caveats for Next Developer (TAHAP 4+)
 - `Trafik` (`Tinjauan Produk`) currently only has uploads for `Zymuno.id (shopee)`. Any cross-channel model in TAHAP 4–6 must enforce store-scope checks and avoid extrapolating `Zymuno.id` traffic to all 5 stores.
 - `Pesanan API` history starts `2026-12-13` for `Zymuno Official Store` and `2026-12-21` for `Zymuno Fit` / `Zymuno Nusantara`. Shop name `Zymuno Official Store` in Shopee raw rows contains invisible Unicode directional whitespace (`\u200f`/`\u200e`), so store matching should normalize/trim invisible characters when joining across sources.
 - `Akuisisi` sheet starts July 2026, while `CRM` starts `2026-08-01`; `Akuisisi dan CRM` filters `>= 2026-08-01` for aligned comparison.

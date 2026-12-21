@@ -7,6 +7,7 @@
   var NAV = [
     { id: 'overview', name: 'Overview', icon: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>' },
     { id: 'kontribusi', name: 'Kontribusi', icon: '<rect x="3" y="10" width="4" height="10" rx="1"/><rect x="10" y="6" width="4" height="14" rx="1"/><rect x="17" y="12" width="4" height="8" rx="1"/><path d="M3 7l6-3 6 4 6-5"/>' },
+    { id: 'intelligence', name: 'Marketing Intelligence', icon: '<path d="M12 3l2.1 4.6L19 9.7l-4.9 2.1L12 16.5l-2.1-4.7L5 9.7l4.9-2.1z"/><path d="M5 20l1-2.3 2.3-1-2.3-1L5 13.5l-1 2.2-2.3 1 2.3 1z"/>' },
     { id: 'marketplace', name: 'Marketplace', icon: '<path d="M5 8h14l-1 12H6L5 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>' },
     { id: 'iklan', name: 'Iklan', icon: '<path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>' },
     { id: 'shopee-api', name: 'API Shopee', icon: '<path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/>' },
@@ -27,12 +28,12 @@
     NAV.forEach(function (p) { host.appendChild(pages[p.id].el); });
   }
   function renderCurrent() {
-    if ((Z.DATA || currentPage === 'shopee-api' || currentPage === 'database-sku' || currentPage === 'aktivitas') && pages[currentPage]) pages[currentPage].render();
+    if ((Z.DATA || currentPage === 'shopee-api' || currentPage === 'database-sku' || currentPage === 'aktivitas' || currentPage === 'intelligence') && pages[currentPage]) pages[currentPage].render();
   }
   function go(id) {
     currentPage = id;
     Z.workspace.active(id);
-    if (id === 'shopee-api' || id === 'database-sku' || id === 'aktivitas') { var f = $('#fatal'); if (f) f.hidden = true; }
+    if (id === 'shopee-api' || id === 'database-sku' || id === 'aktivitas' || id === 'intelligence') { var f = $('#fatal'); if (f) f.hidden = true; }
     Object.keys(pages).forEach(function (k) { pages[k].el.hidden = k !== id; });
     document.querySelectorAll('#nav button').forEach(function (b) {
       if (b.getAttribute('data-p') === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -493,6 +494,7 @@
         if (userBox) userBox.hidden = true;
         if (logoutBtn) logoutBtn.hidden = true;
         if (onlineWrap) onlineWrap.hidden = true;
+        var fabOff = $('#ai-fab'); if (fabOff) fabOff.hidden = true;
         if (hbTimer) { clearInterval(hbTimer); hbTimer = null; }
         initGoogleSignIn();
         return;
@@ -504,6 +506,7 @@
       $('#z-avatar').textContent = userNm.textContent.trim().split(/\s+/).slice(0,2).map(function (s) { return s[0]; }).join('').toUpperCase();
       if (userRl) userRl.textContent = roleLabel(u.role);
       $('#ai-settings').hidden = u.role === 'reviewer';
+      var fabOn = $('#ai-fab'); if (fabOn) fabOn.hidden = u.role === 'reviewer';
       if (cfgBtn) cfgBtn.hidden = u.role !== 'admin';
       if (onlineWrap) onlineWrap.hidden = u.role !== 'admin';
       startHeartbeat();

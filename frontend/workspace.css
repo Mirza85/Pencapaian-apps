@@ -116,3 +116,42 @@ body:has(dialog[open]) {overflow:hidden}
   .rail {overflow:auto}
   .rail .nav {flex:none;overflow:visible}
 }
+
+/* Marketing Intelligence Linear/Notion sub-navigation & cards */
+.mi-tabs {
+  display:flex; flex-wrap:wrap; gap:6px; padding:6px; border-radius:12px;
+  background:var(--sunk); border:1px solid var(--line); margin-bottom:4px;
+}
+.mi-tab {
+  border:0; background:transparent; color:var(--ink-2); font:600 12.5px var(--font);
+  padding:7px 12px; border-radius:8px; cursor:pointer; transition:background .15s ease, color .15s ease;
+}
+.mi-tab:hover { color:var(--ink); background:color-mix(in srgb,var(--panel) 70%,transparent); }
+.mi-tab[aria-selected="true"] {
+  background:var(--panel); color:var(--ink);
+  box-shadow:0 1px 3px #0001, inset 0 0 0 1px var(--line);
+}
+.mi-grid3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
+.mi-card {
+  background:var(--panel); border:1px solid var(--line); border-radius:12px;
+  padding:14px 16px; display:flex; flex-direction:column; gap:10px;
+}
+.mi-card-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.mi-card-head b { font-size:14px; letter-spacing:-.02em; }
+.mi-pill {
+  display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px;
+  font-size:11px; font-weight:600; background:var(--sunk); border:1px solid var(--line); color:var(--ink-2);
+}
+.mi-kv { display:flex; justify-content:space-between; gap:10px; font-size:13px; padding:5px 0; border-bottom:1px dashed var(--line); }
+.mi-kv:last-child { border-bottom:0; }
+.mi-kv span { color:var(--ink-2); }
+.mi-kv b { font-variant-numeric:tabular-nums; text-align:right; }
+.mi-qgrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.mi-qbtn {
+  text-align:left; padding:10px 12px; border-radius:10px; border:1px solid var(--line);
+  background:var(--sunk); color:var(--ink); font:500 13px/1.4 var(--font); cursor:pointer;
+}
+.mi-qbtn:hover { border-color:var(--z-highlight); background:var(--panel); }
+.mi-slider { width:100%; accent-color:var(--z-highlight); }
+@media(max-width:960px) { .mi-grid3 { grid-template-columns:1fr; } }
+@media(max-width:680px) { .mi-qgrid { grid-template-columns:1fr; } }
