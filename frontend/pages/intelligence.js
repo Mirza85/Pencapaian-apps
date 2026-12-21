@@ -60,7 +60,7 @@
   var intelligencePage = (function () {
     var pg = { id: 'intelligence', nav: 'intelligence', r: {}, redraws: [] };
     pg.el = h('section', { class: 'page', 'data-page': 'intelligence', hidden: true });
-    var state = { tab: 'summary', days: 30, variant: 'total', trafficShop: 'all', simPct: -10, activities: [], actLoaded: false, actErr: '' };
+    var state = { tab: 'summary', days: 30, variant: 'total', trafficShop: 'all', simPct: -10, eqMetric: 'mpNet', baActId: '', baWin: 7, corrPair: 'acqCost_traf', rollWin: 14, rollLag: 0, activities: [], actLoaded: false, actErr: '' };
 
     pageShell(pg, 'Marketing Intelligence', {
       month: false, basis: false,
@@ -328,20 +328,49 @@
         ));
       } else if (state.tab === 'cross') {
         r.eqBox.hidden = true;
-        setNotice('Grafik & tabel di bawah menyandingkan tanggal kalender persis antar divisi tanpa menggeser baris kosong.', false);
+        var A = Z.analytics;
+        setNotice('Tahap 4 Cross-Channel Analytics: perhitungan perubahan DoD/WoW, hari setara (weekday), sebelum-sesudah aktivitas (mengeluarkan tanggal event), dan varian menggunakan tanggal kalender persis tanpa geser baris kosong.', false);
 
         var acqCostMap = colMap(acq.kolom, acq.baris, 'biaya');
         var acqLeadMap = colMap(acq.kolom, acq.baris, 'lead');
         var acqNetMap = colMap(acq.kolom, acq.baris, 'nOmzet');
+        var mpPaidMap = colMap(mp.kolom, mp.baris, 'omzetDibayar');
         var mpNetMap = colMap(mp.kolom, mp.baris, 'omzetBersih');
         var crmNetMap = colMap(crm.kolom, crm.baris, 'omzet');
         var trafByDate = {};
         var tVisIdx = traf.kolom.indexOf('pengunjungProduk');
+        var trafStoreCount = Z.trafficStores ? Z.trafficStores().length : 0;
+        var trafByDateCnt = {};
         traf.baris.forEach(function (row) {
           var dt = row[0], v = row[tVisIdx];
-          if (typeof v === 'number' && isFinite(v)) trafByDate[dt] = (trafByDate[dt] || 0) + v;
+          if (typeof v === 'number' && isFinite(v)) {
+            trafByDate[dt] = (trafByDate[dt] || 0) + v;
+            trafByDateCnt[dt] = (trafByDateCnt[dt] || 0) + 1;
+          }
         });
+        if (state.trafficShop === 'all' && trafStoreCount > 1) {
+          Object.keys(trafByDate).forEach(function (dt) {
+            if (trafByDateCnt[dt] < trafStoreCount) delete trafByDate[dt];
+          });
+        }
 
+        function deltaEl(v) {
+          if (v == null) return h('span', { text: '–' });
+          var cls = v > 0 ? 'mi-pos' : (v < 0 ? 'mi-neg' : '');
+          return h('span', { class: cls, text: (v > 0 ? '+' : '') + pct(v, 1) });
+        }
+
+        var seriesDefs = [
+          { key: 'acqCost', label: 'Biaya Iklan Akuisisi', map: acqCostMap, isMoney: true },
+          { key: 'acqLead', label: 'Lead CS Akuisisi', map: acqLeadMap, isMoney: false },
+          { key: 'acqNet', label: 'Est. Bersih Akuisisi', map: acqNetMap, isMoney: true },
+          { key: 'trafVis', label: 'Pengunjung Produk ADV', map: trafByDate, isMoney: false },
+          { key: 'mpPaid', label: 'Omzet Dibayar MP', map: mpPaidMap, isMoney: true },
+          { key: 'mpNet', label: 'Omzet Bersih MP', map: mpNetMap, isMoney: true },
+          { key: 'crmNet', label: 'Omzet CRM Dilaporkan', map: crmNetMap, isMoney: true }
+        ];
+
+        // 1. Stacked daily cross-channel revenue chart
         var daysList = [];
         for (var d = 0; d < state.days; d++) daysList.push(shiftIso(start, d));
         var cMap = {}, cByDay = {}, maxOmz = 10000;
@@ -352,7 +381,6 @@
           cMap[idx + 1] = { date: dt, aN: aN, mN: mN, cN: cN, tot: tot, cost: acqCostMap[dt], lead: acqLeadMap[dt], vis: trafByDate[dt] };
           cByDay[idx + 1] = [aN, mN, cN];
         });
-
         var chHost = h('div', { class: 'chart' });
         var chLeg = h('ul', { class: 'legend' });
         var series = [
@@ -389,6 +417,162 @@
         }];
         pg.draw();
 
+        // 2. Perubahan Persentase Harian (DoD) & Mingguan (WoW)
+        if (A) {
+          var changes = A.dailyAndWeeklyChanges(seriesDefs, end);
+          var chRows = changes.map(function (c, i) {
+            var fmt = seriesDefs[i].isMoney ? rpShort : f0;
+            return h('tr', null,
+              h('td', { text: c.label }),
+              h('td', { text: c.curVal == null ? '–' : fmt(c.curVal) }),
+              h('td', { text: c.prevVal == null ? '–' : fmt(c.prevVal) }),
+              h('td', null, deltaEl(c.dodPct)),
+              h('td', { text: c.curWeekAvg == null ? '–' : fmt(Math.round(c.curWeekAvg)) + '/hr (' + c.curWeekDays + '/7)' }),
+              h('td', { text: c.prevWeekAvg == null ? '–' : fmt(Math.round(c.prevWeekAvg)) + '/hr (' + c.prevWeekDays + '/7)' }),
+              h('td', null, deltaEl(c.wowPct), c.incompleteWeek ? h('span', { class: 'mi-warn', text: ' • Parsial' }) : null)
+            );
+          });
+          r.body.appendChild(h('section', { class: 'panel stack' },
+            h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Perubahan Harian (DoD) & Mingguan (WoW)' }), h('p', { class: 'p-sub', text: 'Membandingkan ' + end + ' vs ' + shiftIso(end, -1) + ' serta rata-rata 7 hari terakhir vs 7 hari sebelumnya.' }))),
+            h('div', { class: 'tscroll' }, h('table', { class: 'wide' },
+              h('thead', null, h('tr', null, ['Indikator', end, shiftIso(end, -1), 'DoD %', 'Avg 7H Terakhir', 'Avg 7H Sebelumnya', 'WoW %'].map(function (t) { return h('th', { text: t }); }))),
+              h('tbody', null, chRows)
+            ))
+          ));
+
+          // 3. Perbandingan Hari yang Setara (Weekday-by-Weekday)
+          var eqDef = seriesDefs.filter(function (x) { return x.key === state.eqMetric; })[0] || seriesDefs[5];
+          var eqFmt = eqDef.isMoney ? rpShort : f0;
+          var eqSel = h('select', { class: 'sel', 'aria-label': 'Metrik perbandingan hari setara' },
+            seriesDefs.map(function (x) { return h('option', { value: x.key, text: x.label, selected: x.key === eqDef.key }); })
+          );
+          eqSel.addEventListener('change', function (e) { state.eqMetric = e.target.value; renderAll(); });
+          var eqRows = A.equivalentWeekdayCompare(eqDef.map, end, Math.min(state.days, 56));
+          r.body.appendChild(h('section', { class: 'panel stack' },
+            h('div', { class: 'p-head' },
+              h('div', null, h('h2', { text: 'Perbandingan Hari yang Setara (Same-Weekday)' }), h('p', { class: 'p-sub', text: 'Membandingkan 7 hari terakhir terhadap hari yang sama 7 hari lalu dan rata-rata hari tersebut pada baseline ' + Math.min(state.days, 56) + ' hari.' })),
+              eqSel
+            ),
+            h('div', { class: 'tscroll' }, h('table', { class: 'wide' },
+              h('thead', null, h('tr', null, ['Hari & Tanggal', eqDef.label, 'Minggu Lalu (H-7)', 'Vs Minggu Lalu', 'Baseline Hari Setara', 'Vs Baseline'].map(function (t) { return h('th', { text: t }); }))),
+              h('tbody', null, eqRows.map(function (er) {
+                return h('tr', null,
+                  h('td', { text: er.weekday + ', ' + er.date }),
+                  h('td', { text: er.curVal == null ? '–' : eqFmt(er.curVal) }),
+                  h('td', { text: er.prevSameVal == null ? '–' : eqFmt(er.prevSameVal) + ' (' + er.prevSameDate.slice(5) + ')' }),
+                  h('td', null, deltaEl(er.vsLastWeekPct)),
+                  h('td', { text: er.baselineAvg == null ? '–' : eqFmt(Math.round(er.baselineAvg)) + ' (' + er.baselineN + 'x)' }),
+                  h('td', null, deltaEl(er.vsBaselinePct))
+                );
+              }))
+            ))
+          ));
+
+          // 4. Perbandingan Sebelum & Sesudah Aktivitas
+          var allActs = state.activities || [];
+          if (allActs.length) {
+            var activeAct = allActs.filter(function (x) { return x.id === state.baActId; })[0] || allActs[0];
+            state.baActId = activeAct.id;
+            var actSel = h('select', { class: 'sel', 'aria-label': 'Pilih aktivitas untuk analisis sebelum sesudah' },
+              allActs.map(function (x) { return h('option', { value: x.id, text: x.startDate + ' • ' + x.activityType + ' (' + (x.store || 'Semua') + ')', selected: x.id === activeAct.id }); })
+            );
+            actSel.addEventListener('change', function (e) { state.baActId = e.target.value; renderAll(); });
+            var winSel = h('select', { class: 'sel', 'aria-label': 'Jendela hari sebelum sesudah' },
+              [3, 7, 14].map(function (w) { return h('option', { value: String(w), text: 'Jendela ' + w + ' Hari', selected: w === state.baWin }); })
+            );
+            winSel.addEventListener('change', function (e) { state.baWin = Number(e.target.value) || 7; renderAll(); });
+
+            // Build full-history maps (up to 90 days) around the selected activity for accurate Before/After
+            var baStart = shiftIso(activeAct.startDate, -state.baWin - 2);
+            var baEnd = shiftIso(activeAct.endDate || activeAct.startDate, state.baWin + 2);
+            if (baEnd >= today) baEnd = shiftIso(today, -1);
+            var baMaps = seriesDefs;
+            try {
+              var baSpan = (Date.parse(baEnd) - Date.parse(baStart)) / 86400000;
+              if (baSpan > 0 && baSpan <= 89) {
+                var baBrief = Z.funnelBrief({ mode: 'full', start: baStart, end: baEnd, today: today, variant: 'total', shop: state.trafficShop });
+                var br = baBrief.report;
+                var bAcq = br.dataEntry.Akuisisi || { kolom: [], baris: [] };
+                var bMp = br.dataEntry.Marketplace || { kolom: [], baris: [] };
+                var bCrm = br.dataEntry.CRM || { kolom: [], baris: [] };
+                var bTraf = br.trafik || { kolom: [], baris: [] };
+                var bTVis = {}, bTVisIdx = bTraf.kolom.indexOf('pengunjungProduk');
+                bTraf.baris.forEach(function (rw) {
+                  if (typeof rw[bTVisIdx] === 'number') bTVis[rw[0]] = (bTVis[rw[0]] || 0) + rw[bTVisIdx];
+                });
+                baMaps = [
+                  { key: 'acqCost', label: 'Biaya Iklan Akuisisi', map: colMap(bAcq.kolom, bAcq.baris, 'biaya'), isMoney: true },
+                  { key: 'acqLead', label: 'Lead CS Akuisisi', map: colMap(bAcq.kolom, bAcq.baris, 'lead'), isMoney: false },
+                  { key: 'acqNet', label: 'Est. Bersih Akuisisi', map: colMap(bAcq.kolom, bAcq.baris, 'nOmzet'), isMoney: true },
+                  { key: 'trafVis', label: 'Pengunjung Produk ADV', map: bTVis, isMoney: false },
+                  { key: 'mpPaid', label: 'Omzet Dibayar MP', map: colMap(bMp.kolom, bMp.baris, 'omzetDibayar'), isMoney: true },
+                  { key: 'mpNet', label: 'Omzet Bersih MP', map: colMap(bMp.kolom, bMp.baris, 'omzetBersih'), isMoney: true },
+                  { key: 'crmNet', label: 'Omzet CRM Dilaporkan', map: colMap(bCrm.kolom, bCrm.baris, 'omzet'), isMoney: true }
+                ];
+              }
+            } catch (e) {}
+
+            var ba = A.beforeAfterActivity(baMaps, activeAct, { preDays: state.baWin, postDays: state.baWin, today: today, allActivities: allActs });
+            r.body.appendChild(h('section', { class: 'panel stack' },
+              h('div', { class: 'p-head' },
+                h('div', null,
+                  h('h2', { text: 'Perbandingan Sebelum vs Sesudah Aktivitas' }),
+                  h('p', { class: 'p-sub', text: 'Sebelum: ' + ba.preRange[0] + ' s/d ' + ba.preRange[1] + ' • Tanggal Perubahan (dikeluarkan): ' + ba.eventRange[0] + (ba.eventRange[1] !== ba.eventRange[0] ? ' s/d ' + ba.eventRange[1] : '') + ' • Sesudah: ' + (ba.postRange ? (ba.postRange[0] + ' s/d ' + ba.postRange[1]) : 'Belum ada hari penuh setelah event') })
+                ),
+                h('div', { class: 'mi-ctl' }, actSel, winSel)
+              ),
+              ba.overlaps.length ? h('p', { class: 'mi-warn', text: 'Peringatan pengganggu: terdapat aktivitas lain di jendela pembanding (' + ba.overlaps.slice(0, 3).join(', ') + ').' }) : null,
+              h('div', { class: 'tscroll' }, h('table', { class: 'wide' },
+                h('thead', null, h('tr', null, ['Indikator', 'Rata2/Hari Sebelum', 'Rata2/Hari Sesudah', 'Perubahan %', 'Kelengkapan Sampel'].map(function (t) { return h('th', { text: t }); }))),
+                h('tbody', null, ba.metrics.map(function (m) {
+                  var fmt = m.isMoney ? rpFull : f0;
+                  var warnLen = m.preDays < ba.expectedPreDays || m.postDays < ba.expectedPostDays;
+                  return h('tr', null,
+                    h('td', { text: m.label }),
+                    h('td', { text: m.preAvg == null ? '–' : fmt(Math.round(m.preAvg)) }),
+                    h('td', { text: m.postAvg == null ? '–' : fmt(Math.round(m.postAvg)) }),
+                    h('td', null, deltaEl(m.deltaPct)),
+                    h('td', null, h('span', { class: warnLen ? 'mi-warn' : '', text: 'Pre ' + m.preDays + '/' + ba.expectedPreDays + ' hr • Post ' + m.postDays + '/' + ba.expectedPostDays + ' hr' }))
+                  );
+                }))
+              ))
+            ));
+          }
+
+          // 5. Analisis Berdasarkan Varian (Akuisisi & CRM)
+          var varRows = ['essential', 'men', 'femme'].map(function (vk) {
+            try {
+              var vb = Z.funnelBrief({ mode: 'entry', start: start, end: end, today: today, variant: vk, shop: 'all' }).report.dataEntry;
+              var vAcq = vb.Akuisisi || { kolom: [], baris: [], omzet: 0, biaya: 0, cacInternalPersen: null };
+              var vCrm = vb.CRM || { kolom: [], baris: [], omzet: 0, biaya: 0, cacInternalPersen: null };
+              var vAcqMap = colMap(vAcq.kolom, vAcq.baris, 'nOmzet');
+              var vCrmMap = colMap(vCrm.kolom, vCrm.baris, 'omzet');
+              var vCh = A.dailyAndWeeklyChanges([{ key: 'a', label: 'a', map: vAcqMap }, { key: 'c', label: 'c', map: vCrmMap }], end);
+              return h('tr', null,
+                h('td', { text: Z.VAR_NAME[vk] || vk }),
+                h('td', { text: rpShort(vAcq.biaya || 0) }),
+                h('td', { text: f0(sumCol(vAcq.kolom, vAcq.baris, 'lead') || 0) }),
+                h('td', { text: rpFull(vAcq.omzet || 0) }),
+                h('td', { text: vAcq.cacInternalPersen == null ? '–' : f2(vAcq.cacInternalPersen) + '%' }),
+                h('td', null, deltaEl(vCh[0].wowPct)),
+                h('td', { text: rpFull(vCrm.omzet || 0) }),
+                h('td', { text: vCrm.cacInternalPersen == null ? '–' : f2(vCrm.cacInternalPersen) + '%' }),
+                h('td', null, deltaEl(vCh[1].wowPct))
+              );
+            } catch (e) { return null; }
+          }).filter(Boolean);
+          if (varRows.length) {
+            r.body.appendChild(h('section', { class: 'panel stack' },
+              h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Analisis Per Varian Produk (Akuisisi & CRM)' }), h('p', { class: 'p-sub', text: 'Marketplace Data Entry mencakup semua varian tergabung, sehingga breakdown varian dihitung pada Akuisisi & CRM.' }))),
+              h('div', { class: 'tscroll' }, h('table', { class: 'wide' },
+                h('thead', null, h('tr', null, ['Varian', 'Biaya Acq', 'Lead CS', 'Est. Bersih Acq', 'CAC Acq', 'Acq WoW%', 'Omzet CRM', 'CAC CRM', 'CRM WoW%'].map(function (t) { return h('th', { text: t }); }))),
+                h('tbody', null, varRows)
+              ))
+            ));
+          }
+        }
+
+        // 6. Tabel Sinkronisasi Kalender Harian
         var tbody = h('tbody', null, daysList.slice().reverse().map(function (dt) {
           var dayActs = acts.filter(function (a) { return a[1] <= dt && a[2] >= dt; }).map(function (a) { return a[7]; });
           return h('tr', null,
@@ -410,25 +594,121 @@
         ));
       } else if (state.tab === 'lag') {
         r.eqBox.hidden = true;
-        var lags = rep.korelasiBiayaIklanAkuisisiDanPengunjung || [];
-        setNotice('Korelasi Pearson deskriptif antar biaya iklan Akuisisi (hari H) dan Pengunjung Produk ADV (H+n). Minimal 28 pasang tanggal lengkap untuk seluruh toko pada filter. r bukan persentase kontribusi kausal.', false);
-        if (!lags.length) {
-          r.body.appendChild(h('section', { class: 'panel stack' },
-            h('h2', { text: 'Korelasi & Lag Belum Tersedia' }),
-            h('p', { class: 'p-sub', text: 'Pastikan data Akuisisi dan unggahan Trafik ADV tersedia pada periode ' + start + ' s/d ' + end + '.' })
-          ));
-          return;
+        var A4 = Z.analytics;
+        var cAcqCost = colMap(acq.kolom, acq.baris, 'biaya');
+        var cAcqLead = colMap(acq.kolom, acq.baris, 'lead');
+        var cMpNet = colMap(mp.kolom, mp.baris, 'omzetBersih');
+        var cCrmNet = colMap(crm.kolom, crm.baris, 'omzet');
+        var cTraf = {}, cTrafCnt = {}, cTIdx = traf.kolom.indexOf('pengunjungProduk');
+        var cStoreTot = Z.trafficStores ? Z.trafficStores().length : 0;
+        traf.baris.forEach(function (rw) {
+          if (typeof rw[cTIdx] === 'number' && isFinite(rw[cTIdx])) {
+            cTraf[rw[0]] = (cTraf[rw[0]] || 0) + rw[cTIdx];
+            cTrafCnt[rw[0]] = (cTrafCnt[rw[0]] || 0) + 1;
+          }
+        });
+        if (state.trafficShop === 'all' && cStoreTot > 1) {
+          Object.keys(cTraf).forEach(function (dt) { if (cTrafCnt[dt] < cStoreTot) delete cTraf[dt]; });
         }
-        r.body.appendChild(h('div', { class: 'mi-grid3' }, lags.map(function (lg) {
-          return cardKv('Lag H+' + lg.jedaHari, 'n = ' + f0(lg.pasangan), [
-            ['Pearson r', lg.r == null ? 'Belum cukup' : String(lg.r)],
-            ['Pasangan Tanggal Lengkap', f0(lg.pasangan) + ' hari'],
-            ['Interpretasi Deskriptif', corrStrength(lg.r)]
-          ]);
-        })));
+
+        var PAIRS = {
+          acqCost_traf: { label: 'Biaya Iklan Akuisisi -> Pengunjung Produk ADV', x: cAcqCost, y: cTraf, scope: state.trafficShop === 'all' ? (Z.trafficStores ? Z.trafficStores().map(function (s) { return s[1]; }).join(', ') : 'Trafik ADV') : state.trafficShop },
+          acqCost_mpNet: { label: 'Biaya Iklan Akuisisi -> Omzet Bersih MP (Data Entry)', x: cAcqCost, y: cMpNet, scope: 'Semua Marketplace (Shopee + Lazada)' },
+          acqCost_crm: { label: 'Biaya Iklan Akuisisi -> Omzet CRM Dilaporkan', x: cAcqCost, y: cCrmNet, scope: 'CRM Semua Varian' },
+          traf_mpNet: { label: 'Pengunjung Produk ADV -> Omzet Bersih MP (Data Entry)', x: cTraf, y: cMpNet, scope: state.trafficShop === 'all' ? (Z.trafficStores ? Z.trafficStores().map(function (s) { return s[1]; }).join(', ') : 'Trafik ADV') : state.trafficShop },
+          lead_crm: { label: 'Lead CS Akuisisi -> Omzet CRM Dilaporkan', x: cAcqLead, y: cCrmNet, scope: 'Akuisisi & CRM Semua Varian' }
+        };
+        var activePair = PAIRS[state.corrPair] || PAIRS.acqCost_traf;
+        setNotice('Korelasi Pearson (linear) & Spearman (monotonic/rank) pada jeda H+0 s/d H+30 dihitung menurut tanggal kalender persis. Interval 95% memakai transformasi Fisher z. Korelasi BUKAN bukti sebab-akibat maupun % kontribusi.', false);
+
+        var prof = A4 ? A4.lagProfile(activePair.x, activePair.y, { maxLag: 30, today: today }) : [];
+        var validP = prof.filter(function (x) { return x.pearson != null; });
+        var bestP = validP.slice().sort(function (a, b) { return Math.abs(b.pearson) - Math.abs(a.pearson); })[0];
+        var bestS = prof.filter(function (x) { return x.spearman != null; }).slice().sort(function (a, b) { return Math.abs(b.spearman) - Math.abs(a.spearman); })[0];
+        var h0 = prof[0] || { n: 0, pearson: null, spearman: null, ciLow: null, ciHigh: null };
+
+        var pairSel = h('select', { class: 'sel', 'aria-label': 'Pilih pasangan variabel korelasi' },
+          Object.keys(PAIRS).map(function (k) { return h('option', { value: k, text: PAIRS[k].label, selected: k === state.corrPair }); })
+        );
+        pairSel.addEventListener('change', function (e) { state.corrPair = e.target.value; renderAll(); });
+
         r.body.appendChild(h('section', { class: 'panel stack' },
-          h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Roadmap Tahap 4 — Ekspansi Statistik Lanjutan' }), h('p', { class: 'p-sub', text: 'Tahap 4 akan menambahkan Spearman rank correlation, rentang lag H+0 s/d H+30, rolling correlation, perbandingan sebelum-sesudah aktivitas, dan analisis per varian.' })))
+          h('div', { class: 'p-head' },
+            h('div', null, h('h2', { text: 'Pengaturan Pasangan Analisis & Cakupan' }), h('p', { class: 'p-sub', text: 'Cakupan toko/kanal: ' + (activePair.scope || 'Kosong') + ' • Periode sumber: ' + start + ' s/d ' + end })),
+            pairSel
+          ),
+          h('div', { class: 'mi-grid3' },
+            cardKv('Korelasi H+0 (Hari Sama)', 'n = ' + f0(h0.n), [
+              ['Pearson r', h0.pearson == null ? 'Belum cukup' : String(h0.pearson)],
+              ['Spearman rho', h0.spearman == null ? 'Belum cukup' : String(h0.spearman)],
+              ['Interval 95% (Pearson)', h0.ciLow == null ? '–' : '[' + h0.ciLow + ' .. ' + h0.ciHigh + ']'],
+              ['Kekuatan', h0.strength || '–']
+            ]),
+            cardKv('Puncak Pearson (H+0..H+30)', bestP ? ('H+' + bestP.lag) : '–', [
+              ['Nilai Pearson r', bestP ? String(bestP.pearson) : '–'],
+              ['Interval 95%', bestP && bestP.ciLow != null ? '[' + bestP.ciLow + ' .. ' + bestP.ciHigh + ']' : '–'],
+              ['Sampel (n)', bestP ? f0(bestP.n) + ' pasang' : '0'],
+              ['Peringatan', bestP && !bestP.reliable ? 'n < 28 (sampel kecil)' : (bestP ? 'Sampel >= 28 memadai' : 'Data kurang')]
+            ]),
+            cardKv('Puncak Spearman (H+0..H+30)', bestS ? ('H+' + bestS.lag) : '–', [
+              ['Nilai Spearman rho', bestS ? String(bestS.spearman) : '–'],
+              ['Sampel (n)', bestS ? f0(bestS.n) + ' pasang' : '0'],
+              ['Cakupan Tanggal', bestS && bestS.startDate ? (bestS.startDate + ' s/d ' + bestS.endDate) : '–'],
+              ['Catatan', state.days < 45 ? 'Pilih 60/90 hari agar H+15..H+30 memiliki >=28 sampel' : 'Rentang memadai untuk lag panjang']
+            ])
+          )
         ));
+
+        r.body.appendChild(h('section', { class: 'panel stack' },
+          h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Profil Lag H+0 sampai H+30 (Pearson & Spearman)' }), h('p', { class: 'p-sub', text: 'Setiap baris H+k memasangkan nilai X hari H dengan nilai Y tepat k hari kalender setelahnya.' }))),
+          h('div', { class: 'tscroll' }, h('table', { class: 'wide' },
+            h('thead', null, h('tr', null, ['Lag', 'Sampel (n)', 'Cakupan Tanggal X', 'Pearson r', 'Interval 95%', 'Spearman rho', 'Kekuatan & Status'].map(function (t) { return h('th', { text: t }); }))),
+            h('tbody', null, prof.map(function (pRow) {
+              var barW = pRow.pearson == null ? 0 : Math.min(100, Math.round(Math.abs(pRow.pearson) * 100));
+              return h('tr', null,
+                h('td', { text: 'H+' + pRow.lag }),
+                h('td', { text: f0(pRow.n) }),
+                h('td', { text: pRow.startDate ? (pRow.startDate.slice(5) + ' s/d ' + pRow.endDate.slice(5)) : '–' }),
+                h('td', null, h('span', { class: 'mi-bar' }, h('i', { style: 'width:' + barW + '%' })), h('b', { text: pRow.pearson == null ? '–' : String(pRow.pearson) })),
+                h('td', { text: pRow.ciLow == null ? '–' : '[' + pRow.ciLow + ', ' + pRow.ciHigh + ']' }),
+                h('td', { text: pRow.spearman == null ? '–' : String(pRow.spearman) }),
+                h('td', null, h('span', { class: !pRow.reliable ? 'mi-warn' : '', text: pRow.strength }))
+              );
+            }))
+          ))
+        ));
+
+        if (A4) {
+          var rollSel = h('select', { class: 'sel', 'aria-label': 'Lebar jendela rolling' },
+            [14, 21, 30].map(function (w) { return h('option', { value: String(w), text: 'Rolling ' + w + ' Hari', selected: w === state.rollWin }); })
+          );
+          rollSel.addEventListener('change', function (e) { state.rollWin = Number(e.target.value) || 14; renderAll(); });
+          var lagSel = h('select', { class: 'sel', 'aria-label': 'Lag untuk rolling correlation' },
+            [0, 1, 3, 7, 14].map(function (l) { return h('option', { value: String(l), text: 'Lag H+' + l, selected: l === state.rollLag }); })
+          );
+          lagSel.addEventListener('change', function (e) { state.rollLag = Number(e.target.value) || 0; renderAll(); });
+          var rollRows = A4.rollingCorrelation(activePair.x, activePair.y, { lag: state.rollLag, windowDays: state.rollWin, minPairs: 10, today: today });
+          r.body.appendChild(h('section', { class: 'panel stack' },
+            h('div', { class: 'p-head' },
+              h('div', null, h('h2', { text: 'Rolling Correlation (Stabilitas Hubungan Antar Waktu)' }), h('p', { class: 'p-sub', text: 'Mengukur apakah hubungan X -> Y (Lag H+' + state.rollLag + ') menguat atau melemah pada jendela kalender ' + state.rollWin + ' hari.' })),
+              h('div', { class: 'mi-ctl' }, rollSel, lagSel)
+            ),
+            rollRows.length
+              ? h('div', { class: 'tscroll' }, h('table', { class: 'wide' },
+                  h('thead', null, h('tr', null, ['Jendela Kalender', 'n', 'Pearson r', 'Interval 95%', 'Spearman rho'].map(function (t) { return h('th', { text: t }); }))),
+                  h('tbody', null, rollRows.slice().reverse().slice(0, 30).map(function (rr) {
+                    return h('tr', null,
+                      h('td', { text: rr.windowStart + ' s/d ' + rr.date }),
+                      h('td', { text: f0(rr.n) }),
+                      h('td', { text: rr.pearson == null ? '–' : String(rr.pearson) }),
+                      h('td', { text: rr.ciLow == null ? '–' : '[' + rr.ciLow + ', ' + rr.ciHigh + ']' }),
+                      h('td', { text: rr.spearman == null ? '–' : String(rr.spearman) })
+                    );
+                  }))
+                ))
+              : h('p', { class: 'p-sub', text: 'Belum cukup pasangan tanggal (min. 10 pasangan dalam jendela ' + state.rollWin + ' hari). Coba pilih periode 60/90 hari.' })
+          ));
+        }
       } else if (state.tab === 'sim') {
         r.eqBox.hidden = true;
         setNotice('Tahap 5 (Model Elastisitas) belum diestimasi, sehingga estimasi dampak simulasi budget masih dikunci agar sistem tidak menghasilkan angka proyeksi palsu tanpa validasi statistik.', true);

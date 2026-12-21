@@ -153,5 +153,11 @@ body:has(dialog[open]) {overflow:hidden}
 }
 .mi-qbtn:hover { border-color:var(--z-highlight); background:var(--panel); }
 .mi-slider { width:100%; accent-color:var(--z-highlight); }
+.mi-pos { color:var(--good); font-weight:700; }
+.mi-neg { color:var(--bad); font-weight:700; }
+.mi-warn { color:var(--c-iklan); font-size:12px; font-weight:600; }
+.mi-bar { display:inline-block; width:72px; height:8px; border-radius:999px; background:var(--sunk); border:1px solid var(--line); overflow:hidden; vertical-align:middle; margin-right:6px; }
+.mi-bar i { display:block; height:100%; background:var(--z-highlight); border-radius:999px; }
+.mi-ctl { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 @media(max-width:960px) { .mi-grid3 { grid-template-columns:1fr; } }
 @media(max-width:680px) { .mi-qgrid { grid-template-columns:1fr; } }
