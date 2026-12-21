@@ -38,3 +38,4 @@
 #ai-desk section a {font-weight:600;text-decoration:underline;text-underline-offset:3px}
 #ai-desk textarea[readonly] {font-size:12px;line-height:1.55}
 #ai-desk details p {white-space:pre-wrap;font-size:13px}
+#ai-desk label[hidden] {display:none}

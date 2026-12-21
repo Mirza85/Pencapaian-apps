@@ -117,8 +117,13 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
       await dialog.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
       await shot('gemini-'+role);
       assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+      assert.equal(await dialog.locator('[aria-label="Sumber analisis"]').inputValue(),'full');
+      await dialog.getByText('60 hari',{exact:true}).click();
+      await dialog.getByText('Gunakan contoh pertanyaan').click();
+      assert.match(await dialog.locator('textarea').inputValue(),/H\+14/);
       await dialog.locator('textarea').fill('Evaluasi omzet');
-      await dialog.locator('input[type=checkbox]').check();
+      await dialog.locator('[aria-label="Sumber analisis"]').selectOption('api');
+      await dialog.getByText('30 hari',{exact:true}).click();
       await dialog.getByText('Siapkan pertanyaan').click();
       await dialog.locator('textarea[readonly]').waitFor();
       assert.match(await dialog.locator('textarea[readonly]').inputValue(),/12345/);
