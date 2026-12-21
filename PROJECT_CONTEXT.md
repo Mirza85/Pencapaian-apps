@@ -52,4 +52,4 @@
 - **Channel Pages:** `frontend/pages/akuisisi.js`, `frontend/pages/marketplace.js`, `frontend/pages/crm.js`, `frontend/pages/tinjauan-produk.js`
 - **Shopee API & Scheduled Sync:** `frontend/pages/shopee-api.js`, `frontend/pages/shopee-api-views.js`, `frontend/pages/shopee-performance.js`, `backend/worker.js`, `backend/sync-clock.js`
 - **Apps Script Backend:** `backend/Code.gs`
-- **Marketing Intelligence & Activity Timeline:** `frontend/pages/intelligence.js`, `frontend/pages/analytics-stats.js`, `frontend/pages/aktivitas.js` (KV `marketing:activities` + `marketing:activity_logs` <-> `Data Zymuno Apps V2` `'Aktivitas Marketing'` & `'Activity Log'` -> `Zymuno AI Knowledge` `'Aktivitas'`)
+- **Marketing Intelligence, Analytics, Elasticity & Activity Timeline:** `frontend/pages/intelligence.js`, `frontend/pages/analytics-stats.js`, `frontend/pages/elasticity-model.js`, `frontend/pages/aktivitas.js` (KV `marketing:activities` + `marketing:activity_logs` <-> `Data Zymuno Apps V2` `'Aktivitas Marketing'` & `'Activity Log'` -> `Zymuno AI Knowledge` `'Aktivitas'`)

@@ -8,6 +8,7 @@
     ['funnel', 'Marketing Funnel'],
     ['cross', 'Cross-Channel Analysis'],
     ['lag', 'Correlation & Lag'],
+    ['elasticity', 'Elasticity Model'],
     ['sim', 'Budget Simulation'],
     ['activity', 'Marketing Activity'],
     ['ai', 'AI Center']
@@ -60,7 +61,7 @@
   var intelligencePage = (function () {
     var pg = { id: 'intelligence', nav: 'intelligence', r: {}, redraws: [] };
     pg.el = h('section', { class: 'page', 'data-page': 'intelligence', hidden: true });
-    var state = { tab: 'summary', days: 30, variant: 'total', trafficShop: 'all', simPct: -10, eqMetric: 'mpNet', baActId: '', baWin: 7, corrPair: 'acqCost_traf', rollWin: 14, rollLag: 0, activities: [], actLoaded: false, actErr: '' };
+    var state = { tab: 'summary', days: 30, variant: 'total', trafficShop: 'all', simPct: -10, eqMetric: 'mpNet', baActId: '', baWin: 7, corrPair: 'acqCost_traf', rollWin: 14, rollLag: 0, controlMpAds: true, activities: [], actLoaded: false, actErr: '' };
 
     pageShell(pg, 'Marketing Intelligence', {
       month: false, basis: false,
@@ -709,9 +710,94 @@
               : h('p', { class: 'p-sub', text: 'Belum cukup pasangan tanggal (min. 10 pasangan dalam jendela ' + state.rollWin + ' hari). Coba pilih periode 60/90 hari.' })
           ));
         }
+      } else if (state.tab === 'elasticity') {
+        r.eqBox.hidden = true;
+        var E5 = Z.elasticity;
+        setNotice('Tahap 5 Marketing Elasticity (Log-Log Distributed Lag Regression): memisahkan korelasi deskriptif, estimasi elastisitas terkontrol pengganggu, dan dampak kausal (observasional, belum membuktikan kausal murni). Tidak menghasilkan angka persentase pengaruh bila validasi belum lolos.', false);
+        var resE5 = E5 ? E5.runAllModels(Z.DATA, { today: today, trafficShop: state.trafficShop, activities: state.activities, controlMpAds: state.controlMpAds }) : null;
+        if (!resE5) {
+          r.body.appendChild(h('section', { class: 'panel stack' }, h('h2', { text: 'Model Elastisitas Belum Siap' }), h('p', { class: 'p-sub', text: 'Data Entry belum termuat.' })));
+          return;
+        }
+        var models = resE5.models || [];
+        var validCount = models.filter(function (m) { return m.validated; }).length;
+        var sigCount = models.filter(function (m) { return m.validated && m.significant; }).length;
+
+        var mpAdsChk = h('input', { type: 'checkbox', checked: !!state.controlMpAds });
+        mpAdsChk.addEventListener('change', function () { state.controlMpAds = !!mpAdsChk.checked; renderAll(); });
+
+        r.body.appendChild(h('section', { class: 'panel stack' },
+          h('div', { class: 'p-head' },
+            h('div', null,
+              h('h2', { text: 'Model Elastisitas Lintas Divisi (Tahap 5)' }),
+              h('p', { class: 'p-sub', text: 'Dihitung dari seluruh histori kalender Data Entry & Trafik ADV yang tersedia (' + validCount + '/' + models.length + ' model lolos validasi df & Adj R², ' + sigCount + ' signifikan pada taraf 95%).' })
+            ),
+            h('label', { style: 'display:inline-flex;align-items:center;gap:8px;font-size:13px;cursor:pointer' },
+              mpAdsChk,
+              h('span', { text: 'Kontrol Iklan Internal MP (periode Okt 2026+)' })
+            )
+          ),
+          h('div', { class: 'mi-grid3' },
+            cardKv('1. Korelasi (Tahap 4)', 'Asosiasi Mentah', [
+              ['Apa yang diukur', 'Arah & keeratan gerak bersama X & Y'],
+              ['Kelemahan', 'Belum mengontrol hari, payday, promo, atau tren'],
+              ['Aturan', 'Bukan % pengaruh atau elastisitas']
+            ]),
+            cardKv('2. Elastisitas (Tahap 5)', 'Log-Log Terkontrol', [
+              ['Apa yang diukur', '% perubahan Y per +1% biaya X (kumulatif H+0..7)'],
+              ['Kontrol aktif', 'Weekday, payday, tgl kembar, promo, harga, tren, iklan MP'],
+              ['Syarat tampil', 'n >= 28, df >= 12, Adj R² > 0, & 95% CI']
+            ]),
+            cardKv('3. Dampak Kausal', 'Eksperimen / Holdout', [
+              ['Status saat ini', 'Observasional (belum kausal murni)'],
+              ['Pengganggu belum terukur', 'Stok SKU harian historis & aktivitas kompetitor'],
+              ['Tindakan lanjutan', 'Uji dengan perubahan budget terisolasi']
+            ])
+          )
+        ));
+
+        r.body.appendChild(h('section', { class: 'panel stack' },
+          h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Ringkasan Estimasi Elastisitas & Uji Validasi' }), h('p', { class: 'p-sub', text: 'Elastisitas e = +0,25 artinya setiap kenaikan +10% biaya X berasosiasi dengan +2,5% Y. Bila 95% CI melewati nol atau Adj R² <= 0, model ditandai belum konklusif.' }))),
+          h('div', { class: 'tscroll' }, h('table', { class: 'wide' },
+            h('thead', null, h('tr', null, ['Variabel X -> Y', 'Sampel (n / df)', 'Korelasi H+0', 'Elastisitas (e)', '95% CI', 't-Stat', 'Adj R²', 'Status Validasi'].map(function (t) { return h('th', { text: t }); }))),
+            h('tbody', null, models.map(function (m) {
+              var stTxt = !m.validated ? ('Belum valid: ' + (m.reason || 'Adj R² <= 0')) : (m.significant ? 'Valid & Signifikan (p<0.05)' : 'Valid • Belum Signifikan (CI lewati 0)');
+              var eTxt = m.elasticity == null ? '–' : String(m.elasticity);
+              return h('tr', null,
+                h('td', null, h('b', { text: m.treatmentLabel + ' -> ' + m.outcomeLabel }), h('span', { class: 'sp-sku-meta', text: m.scopeNote || '' })),
+                h('td', { text: m.n ? (f0(m.n) + ' / ' + (m.df != null ? f0(m.df) : '–')) : '0' }),
+                h('td', { text: m.correlationH0 == null ? '–' : String(m.correlationH0) }),
+                h('td', null, h('b', { class: m.validated && m.significant ? (m.elasticity >= 0 ? 'mi-pos' : 'mi-neg') : '', text: eTxt })),
+                h('td', { text: m.ciLow == null ? '–' : '[' + m.ciLow + ', ' + m.ciHigh + ']' }),
+                h('td', { text: m.tStat == null ? '–' : String(m.tStat) }),
+                h('td', { text: m.adjR2 == null ? '–' : String(m.adjR2) }),
+                h('td', null, h('span', { class: m.validated && m.significant ? 'mi-pos' : 'mi-warn', text: stTxt }))
+              );
+            }))
+          ))
+        ));
+
+        r.body.appendChild(h('section', { class: 'panel stack' },
+          h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Detail Faktor Pengganggu & Struktur Lag per Model' }), h('p', { class: 'p-sub', text: 'Menunjukkan komponen lag (H+0, H+1..3, H+4..7), faktor pengganggu yang aktif, dan pengganggu yang belum tersedia.' }))),
+          h('div', { class: 'stack' }, models.map(function (m) {
+            var lagTxt = m.lagBreakdown
+              ? ('H+0: ' + m.lagBreakdown.lag0 + (m.lagBreakdown.lag1_3 != null ? (' • H+1..3: ' + m.lagBreakdown.lag1_3 + ' • H+4..7: ' + m.lagBreakdown.lag4_7) : ''))
+              : '–';
+            return h('div', { class: 'sp-shop-row', style: 'flex-direction:column;align-items:flex-start;gap:6px' },
+              h('div', { style: 'display:flex;justify-content:space-between;width:100%;gap:8px;flex-wrap:wrap' },
+                h('b', { text: m.treatmentLabel + ' -> ' + m.outcomeLabel + (m.dateRange ? ' (' + m.dateRange[0] + ' s/d ' + m.dateRange[1] + ')' : '') }),
+                h('span', { class: 'mi-pill', text: m.method || 'Log-Log' })
+              ),
+              h('small', { text: 'Komponen Lag: ' + lagTxt + (m.ridgeLambda ? (' • Ridge λ=' + m.ridgeLambda) : '') }),
+              h('small', { text: 'Pengganggu aktif: ' + ((m.activeConfounders && m.activeConfounders.length) ? m.activeConfounders.join(', ') : 'Tidak ada') }),
+              (m.skippedConfounders && m.skippedConfounders.length) ? h('small', { style: 'opacity:.78', text: 'Tidak disertakan / keterbatasan: ' + m.skippedConfounders.join('; ') }) : null,
+              h('div', { style: 'font-size:13px', text: m.interpretation || m.reason || '' })
+            );
+          }))
+        ));
       } else if (state.tab === 'sim') {
         r.eqBox.hidden = true;
-        setNotice('Tahap 5 (Model Elastisitas) belum diestimasi, sehingga estimasi dampak simulasi budget masih dikunci agar sistem tidak menghasilkan angka proyeksi palsu tanpa validasi statistik.', true);
+        setNotice('Model Elastisitas (Tahap 5) sudah tersedia di tab Elasticity Model. Simulator Budget interaktif akan diaktifkan di Tahap 6 memakai model yang lolos validasi saja.', false);
         var slider = h('input', { type: 'range', class: 'mi-slider', min: '-50', max: '50', step: '10', value: String(state.simPct) });
         var simValLbl = h('b', { text: (state.simPct > 0 ? '+' : '') + state.simPct + '%' });
         var simBudgetLbl = h('b', { text: rpFull(Math.round(acqCost * (1 + state.simPct / 100))) });

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zymuno-apps-v26';
+const CACHE_NAME = 'zymuno-apps-v27';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -33,6 +33,7 @@ const APP_SHELL_ASSETS = [
   './pages/database-sku.js',
   './pages/kontribusi.js',
   './pages/analytics-stats.js',
+  './pages/elasticity-model.js',
   './pages/intelligence.js',
   './app-shell.js',
   './vendor/xlsx.full.min.js',

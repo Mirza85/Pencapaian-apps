@@ -4,14 +4,15 @@
 
 ## 1. Current Repository Baseline
 - **Last Codex Commit:** `176e33e414592f9de565ab14680df5a7f7654cb0` (*Separate paid Data Entry revenue and net after returns from Shopee advertising GMV*)
-- **Current Milestone Completed:** **TAHAP 4 — Cross-Channel Analytics (Pearson, Spearman, H+0..H+30, Rolling, DoD/WoW, Same-Weekday, Before/After, Variant)** (by Antigravity, 2026-12-21)
+- **Current Milestone Completed:** **TAHAP 5 — Marketing Elasticity Model (Log-Log & Distributed Lag with Confounders)** (by Antigravity, 2026-12-21)
 
 ## 2. Roadmap Progress
 - [x] **TAHAP 1 — Audit dan Penyempurnaan AI Knowledge & Custom Gem**
 - [x] **TAHAP 2 — Marketing Activity Timeline**
 - [x] **TAHAP 3 — Dashboard Marketing Intelligence (7 Submenus)**
 - [x] **TAHAP 4 — Cross-Channel Analytics**
-- [ ] **TAHAP 5 — Marketing Elasticity Model**
+- [x] **TAHAP 5 — Marketing Elasticity Model**
+- [ ] **TAHAP 6 — Budget Simulator**
 - [ ] **TAHAP 4 — Cross-Channel Analytics (Pearson, Spearman, Lag H+0..H+30, Rolling, Before/After)**
 - [ ] **TAHAP 5 — Marketing Elasticity Model**
 - [ ] **TAHAP 6 — Interactive Budget Simulator**
@@ -79,7 +80,12 @@
   - Upgraded `Correlation & Lag` tab with 5 cross-channel variable pair selectors, peak Pearson/Spearman cards, full `H+0..H+30` table with strength bars & 95% CI, and Rolling Correlation panel.
 - **Regression Tests (`tests/analytics-stats.cjs`):** Unit tests covering Pearson/Spearman tie handling, Fisher 95% CI, missing-date calendar preservation, `H+0..H+30`, rolling correlation, DoD/WoW, weekday compare, and before/after exclusion.
 
-## 7. Known Constraints & Caveats for Next Developer (TAHAP 5+)
+### TAHAP 5 — Marketing Elasticity Model (`frontend/pages/elasticity-model.js`, `tests/elasticity-model.cjs`)
+- Added `frontend/pages/elasticity-model.js` (`Z.elasticity`) implementing `fitLinearRegression` (OLS with automatic minimal Ridge regularization fallback, sandwich covariance, total-elasticity SE, t-stat, 95% CI, R², Adj R²), `estimateElasticityModel` (Log-Log + 3-bucket Distributed Lag `H+0`, `H+1..3`, `H+4..7`), `collectFullDailyMaps`, and `runAllModels` across the 8 main variables (`Biaya Akuisisi`, `Lead CS`, `Pengunjung marketplace`, `Klik pencarian`, `Closing marketplace`, `Omzet marketplace`, `Omzet CRM`, `Biaya iklan marketplace`).
+- Controlled confounders dynamically when variance exists: `Tren waktu`, `Day of week`, `Payday` (tgl 25–3), `Tanggal kembar`, `Ramadan & Lebaran` (2026/2027), `Promo marketplace`, `Perubahan harga`, `Gangguan stok`, and `Iklan internal MP` (toggleable in UI; Oct 2026+ period).
+- Enforced validation gate (`n >= 28 && df >= 12 && se != null && adjR2 > 0`) and separated Correlation, Elasticity, and Causal interpretation cards in `frontend/pages/intelligence.js` (`elasticity` submenu; SW cache bumped to `zymuno-apps-v27`).
+
+## 7. Known Constraints & Caveats for Next Developer (TAHAP 6+)
 - `Trafik` (`Tinjauan Produk`) currently only has uploads for `Zymuno.id (shopee)`. Any cross-channel model in TAHAP 4–6 must enforce store-scope checks and avoid extrapolating `Zymuno.id` traffic to all 5 stores.
 - `Pesanan API` history starts `2026-12-13` for `Zymuno Official Store` and `2026-12-21` for `Zymuno Fit` / `Zymuno Nusantara`. Shop name `Zymuno Official Store` in Shopee raw rows contains invisible Unicode directional whitespace (`\u200f`/`\u200e`), so store matching should normalize/trim invisible characters when joining across sources.
 - `Akuisisi` sheet starts July 2026, while `CRM` starts `2026-08-01`; `Akuisisi dan CRM` filters `>= 2026-08-01` for aligned comparison.
