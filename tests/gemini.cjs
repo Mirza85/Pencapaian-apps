@@ -2,15 +2,16 @@ const test=require('node:test'), assert=require('node:assert/strict'), fs=requir
 function fixture(){
   const store=new Map(),calls=[];
   let now=Date.parse('2026-12-21T23:59:00+07:00');
-  const ctx={crypto,TextEncoder,TextDecoder,AbortSignal,Response,Date:class extends Date{static now(){return now;}},
+  const ctx={console:{warn(){}},crypto,TextEncoder,TextDecoder,AbortSignal,Response,Date:class extends Date{static now(){return now;}},
     DurableObject:class{constructor(ctx,env){Object.assign(this,{ctx,env});}},
     fetch:async(url,opts)=>{
       assert.equal(new URL(url).hostname,'generativelanguage.googleapis.com');
       assert.equal(opts.redirect,'manual');
       if(ctx.redirect)return new Response(null,{status:302,headers:{Location:'https://example.org/'}});
       if(ctx.invalid)return Response.json({error:{details:[{reason:'API_KEY_INVALID'}]}},{status:400});
-      if(!opts.body)return Response.json({models:['flash','pro'].map(k=>({name:'models/gemini-3.1-'+k,supportedGenerationMethods:['generateContent']}))});
+      if(!opts.body)return Response.json({models:['flash','pro','flash-lite'].map(k=>({name:'models/gemini-3.1-'+k,supportedGenerationMethods:['generateContent']}))});
       calls.push({url,opts});
+      if(ctx.rejection && calls.length===1)return Response.json({error:{message:ctx.rejection.message}},{status:ctx.rejection.status});
       return ctx.fail?new Response('',{status:429}):Response.json({usageMetadata:{totalTokenCount:800},candidates:[{content:{parts:[{text:'Jawaban'}]}}]});
     }};
   const src=fs.readFileSync('backend/gemini.js','utf8').replace(/^import .*$/m,'').replace('export class','class');
@@ -98,4 +99,38 @@ test('reject redirects and invalid keys without overwriting the working connecti
   ctx.invalid=false;
   assert((await run('b',chat)).ok);
   assert.equal(calls[0].opts.headers['x-goog-api-key'],connect.key);
+});
+
+test('Auto retries inaccessible Pro on Flash using one reservation and the same account',async()=>{
+  const {run,ctx,calls}=fixture();
+  await run('a',connect);await run('a',policy);
+  ctx.rejection={status:403,message:'Permission denied'};
+  assert((await run('b',chat)).ok);
+  assert.equal(calls.length,2);
+  assert.match(calls[1].url,/flash:generateContent/);
+  assert.equal(calls[1].opts.headers['x-goog-api-key'],connect.key);
+  const data=await run('b',status);
+  assert.equal(data.me.used,1);
+  assert.equal(data.spent,800);
+  assert.equal(data.history[0].model,'gemini-3.1-flash');
+});
+test('billing and manual model errors are actionable, redacted and refunded',async()=>{
+  for(const [mode,code] of [['auto','BILLING'],['pro','ACCESS']]){
+    const {run,ctx,calls}=fixture();
+    await run('a',connect);
+    ctx.rejection={status:403,message:(mode==='auto'?'requires billing ':'permission denied ')+connect.key};
+    const res=await run('b',{...chat,mode});
+    assert(res.error.includes(code));
+    assert(!res.error.includes(connect.key));
+    assert.equal(calls.length,1);
+    assert.equal((await run('b',status)).me.used,0);
+  }
+});
+
+test('Auto can use Flash Lite after unavailable Flash',async()=>{
+  const {run,ctx,calls}=fixture();
+  await run('a',connect);
+  ctx.rejection={status:404,message:'model not found'};
+  assert((await run('b',{...chat,question:'Omzet hari ini?'})).ok);
+  assert.match(calls[1].url,/flash-lite:generateContent/);
 });

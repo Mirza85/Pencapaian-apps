@@ -12,6 +12,46 @@ Hari ini parsial WIB, jangan bandingkan seolah hari penuh. Kosong berarti data t
 Sebut periode dan kekurangan data. Promo hanya berdasarkan keterangan pengguna.
 Jangan minta kredensial atau data pembeli. Jangan mengaku bisa mengubah toko.`;
 
+// Never expose Google's raw message. It may contain project IDs or request content.
+async function refusal(response, path) {
+  const http=response.status;
+  const info=(await response.json().catch(()=>null))?.error||{};
+  const reason=info.details?.find?.(d=>d.reason)?.reason||'';
+  const msg=String(info.message||'');
+  const model=path.match(/^\/(gemini-[\w.-]+):generateContent$/)?.[1];
+  function reject(code,text,retryModel=false){
+    console.warn({event:'gemini-refusal',http,model:model||'list',code});
+    return {...fail(text+' ('+(model||'Daftar model')+' · HTTP '+http+' · '+code+')'),retryModel};
+  }
+  if(reason==='API_KEY_INVALID'||http===401||/api key (not valid|expired|has expired|was reported as leaked)/i.test(msg))
+    return reject('KEY','API key tidak valid atau sudah dicabut. Perbarui di Koneksi.');
+  if(reason==='SERVICE_DISABLED')return reject('SERVICE','Aktifkan Generative Language API pada proyek Google ini.');
+  if(reason.startsWith('API_KEY_'))return reject('RESTRICTION','Periksa batasan API key untuk Gemini dari server di Google Cloud.');
+  if(/user location|unsupported region|country is not supported/i.test(msg))
+    return reject('REGION','Google menolak lokasi permintaan. Periksa ketersediaan Gemini API.');
+  if(/billing|paid tier|paid plan|prepay|payment|insufficient credits/i.test(msg)||http===402||reason==='BILLING_DISABLED')
+    return reject('BILLING','Google meminta akses berbayar atau saldo. Periksa Billing proyek di AI Studio.',!!model&&/this model|for model/i.test(msg));
+  if(http===404||/model.*(not found|not supported|not available|deprecated|not enabled)/i.test(msg))
+    return reject('MODEL','Model tidak tersedia untuk generateContent. Pilih Flash atau hubungkan ulang untuk memperbarui daftar model.',true);
+  if(http===403)return reject('ACCESS','Google menolak akses. Periksa izin generateContent pada proyek dan model yang dipilih.',true);
+  if(http===429)return reject('QUOTA','Kuota atau batas laju Gemini tercapai. Cek kuota proyek di AI Studio.',/limit:\s*0\b/i.test(msg));
+  if(http===400&&/token|input too long/i.test(msg))return reject('SIZE','Kurangi rentang tanggal atau pilih satu toko.');
+  if(http===400&&info.status==='FAILED_PRECONDITION')return reject('PROJECT','Google meminta prasyarat tambahan. Periksa status proyek di AI Studio.');
+  return reject(http>=500?'SERVICE':'REQUEST',http>=500?'Gemini sedang tidak tersedia. Coba beberapa saat lagi.':'Google menolak format permintaan. Laporkan kode ini ke admin.');
+}
+
+async function discover(key){
+  const list=await google(key,'?pageSize=1000');
+  if(list.error)return list;
+  const models=(list.models||[]).filter(m=>m.supportedGenerationMethods?.includes('generateContent'))
+    .map(m=>m.name.replace(/^models\//,'')).filter(m=>/^gemini-[0-9.]+-(flash(-lite)?|pro)(-preview)?$/.test(m))
+    .sort((a,b)=>Number(a.includes('preview'))-Number(b.includes('preview'))||b.localeCompare(a,'en',{numeric:true}));
+  const lite=models.find(x=>x.includes('flash-lite'));
+  const flash=models.find(x=>x.includes('flash')&&!x.includes('lite'))||lite;
+  const pro=models.find(x=>x.includes('pro'));
+  return flash?{flash,pro,lite}:fail('Gemini Flash tidak ditemukan untuk proyek ini.');
+}
+
 async function google(key, path, body) {
   try {
     const response = await fetch(api+path,{
@@ -21,15 +61,7 @@ async function google(key, path, body) {
     });
     // This Worker's compatibility date supports manual redirects. Never forward the key.
     if(response.status>=300 && response.status<400)return fail('Google mengalihkan permintaan. Koneksi dihentikan untuk melindungi API key.');
-    if(response.status===400||response.status===403){
-      const info=await response.json().catch(()=>null);
-      const reasons=info?.error?.details?.map(d=>d.reason)||[];
-      if(reasons.includes('API_KEY_INVALID'))return fail('API key tidak valid. Salin ulang kunci dari Google AI Studio.');
-      if(reasons.includes('SERVICE_DISABLED'))return fail('Aktifkan Generative Language API pada proyek Google ini.');
-      if(reasons.includes('API_KEY_HTTP_REFERRER_BLOCKED'))return fail('Kunci khusus browser tidak dapat dipakai dari server. Gunakan kunci untuk backend Gemini.');
-    }
-    if (!response.ok) return fail(response.status===429?'Kuota atau batas laju Gemini tercapai.':
-      response.status>=500?'Gemini sedang tidak tersedia.':'Periksa API key, izin model, dan billing di AI Studio.');
+    if(!response.ok)return await refusal(response,path);
     return await response.json();
   } catch(e) {
     return fail(e?.name==='TimeoutError'?'Google belum merespons dalam 45 detik. Coba lagi.':'Tidak dapat menghubungi Gemini. Coba lagi sebentar.');
@@ -98,15 +130,11 @@ export class GeminiDesk extends DurableObject {
     if(!workspace && !p.personal) return fail('Koneksi pribadi dinonaktifkan admin.');
     if(action==='connect'){
       if(typeof b.key!=='string'|| !/^[\w.-]{20,256}$/.test(b.key)) return fail('Format API key tidak valid.');
-      const list=await google(b.key,'?pageSize=1000');
-      if(list.error) return list;
-      const models=(list.models||[]).filter(m=>m.supportedGenerationMethods?.includes('generateContent'))
-        .map(m=>m.name.replace(/^models\//,'')).filter(m=>/^gemini-[0-9.]+-(flash|pro)(-preview)?$/.test(m))
-        .sort((a,b)=>Number(a.includes('preview'))-Number(b.includes('preview'))||b.localeCompare(a,'en',{numeric:true}));
-      const flash=models.find(x=>x.includes('flash')), pro=models.find(x=>x.includes('pro'));
-      if(!flash) return fail('Gemini Flash tidak ditemukan untuk proyek ini.');
+      const catalog=await discover(b.key);
+      if(catalog.error)return catalog;
+      const {flash,pro}=catalog;
       const encrypted=await this.cipher(slot,b.key,true);
-      this.db.put(slot,{encrypted,flash,pro});
+      this.db.put(slot,{encrypted,...catalog});
       if(!workspace)this.db.put('prefer:'+uid,'personal');
       return {ok:true,flash,pro};
     }
@@ -114,7 +142,7 @@ export class GeminiDesk extends DurableObject {
     if(!['auto','flash','pro'].includes(b.mode)) return fail('Pilih mode analisis.');
     const deep=b.mode==='pro'||(b.mode==='auto'&&p.pro&&connection.pro&&/kenapa|mengapa|pengaruh|dampak|strategi|evaluasi|penyebab/i.test(b.question));
     if(deep && (!p.pro||!connection.pro)) return fail('Model Pro tidak diizinkan atau tidak tersedia. Pilih Flash.');
-    const model=deep?connection.pro:connection.flash;
+    let model=deep?connection.pro:connection.flash;
     const history=this.db.get(historyKey)||[];
     const previous=history.filter(h=>h.source===b.source&&h.scope===report.scope).slice(-3)
       .map(h=>[h.question,h.answer.slice(0,900)]);
@@ -130,7 +158,7 @@ export class GeminiDesk extends DurableObject {
     const reserve=enc.encode(prompt+instructions).length+3500;
     if(workspace && budget && (this.db.get(month)||0)+reserve>budget)
       return fail('Sisa batas token workspace tidak cukup untuk permintaan ini.');
-    this.db.put(lock,now+90000);
+    this.db.put(lock,now+160000);
     if(workspace){
       this.db.put(meter,{date,used:p.used+1});
       this.db.put(month,(this.db.get(month)||0)+reserve);
@@ -138,11 +166,21 @@ export class GeminiDesk extends DurableObject {
     let success=false, tokens=0;
     try {
       const key=await this.cipher(slot,connection.encrypted,false);
-      const result=await google(key,'/'+model+':generateContent',{
+      const ask=id=>google(key,'/'+id+':generateContent',{
         systemInstruction:{parts:[{text:instructions}]},contents:[{role:'user',parts:[{text:prompt}]}],
         generationConfig:{maxOutputTokens:3072}
       });
-      if(result.error) return result;
+      let result=await ask(model);
+      if(result.retryModel && b.mode==='auto'){
+        // Only retry an explicit rejection, never a timeout. Keep the same key and reservation.
+        const catalog=deep||connection.lite?connection:await discover(key);
+        const next=deep?catalog.flash:[catalog.flash,catalog.lite].find(id=>id&&id!==model);
+        if(next){
+          model=next;
+          result=await ask(model);
+        }
+      }
+      if(result.error)return result;
       tokens=Number(result.usageMetadata?.totalTokenCount)||reserve;
       const answer=result.candidates?.[0]?.content?.parts?.filter(x=>!x.thought).map(x=>x.text).join('').trim();
       if(!answer) return fail('Gemini tidak mengembalikan jawaban. Coba pertanyaan yang lebih spesifik.');

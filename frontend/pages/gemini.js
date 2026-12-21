@@ -56,12 +56,17 @@
         if(!data.me.personal||!data.me.connected)source='workspace';
         if(!data.me.pro&&mode==='pro')mode='auto';
         render();
-        status.textContent=result?.flash?'Terhubung · '+[result.flash,result.pro].filter(Boolean).join(' / '):
+        status.textContent=result?.flash?'Kunci tersimpan · Daftar model tersedia · '+[result.flash,result.pro].filter(Boolean).join(' / '):
           payload&&payload.action!=='chat'?'Perubahan tersimpan.':'';
       }catch(e){
         if(current()){
           status.textContent=e.message;
-          if(data&&payload?.action==='chat')status.append(btn('Muat ulang kuota',()=>update()));
+          if(data&&payload?.action==='chat'){
+            const actions=row(btn('Coba lagi',()=>update({...payload,question:draft.trim(),mode,shop,start,end})));
+            if(mode==='pro')actions.append(btn('Pilih Flash',()=>{mode='flash';go('chat');}));
+            if(/BILLING|QUOTA|PROJECT/.test(e.message))actions.append(link('AI Studio ↗','https://aistudio.google.com/'));
+            status.append(actions);
+          }
           if(!data)body.replaceChildren(btn('Coba lagi',()=>update()));
         }
       }finally{main.disabled=false;}
@@ -109,7 +114,7 @@
         connect('personal','Gemini pribadi',p.connected,p.personal);
         connect('workspace','Gemini workspace',data.workspace,p.admin);
         body.append(card(h('b',{text:'Cara menghubungkan Gemini'}),
-          note('Buat API key pada proyek Google yang disetujui untuk data bisnis. Masukkan kunci di atas. Tes memeriksa daftar model. Biaya API mengikuti proyek Google yang dipilih.'),
+          note('Buat API key pada proyek Google yang disetujui untuk data bisnis. Masukkan kunci di atas. Tes memeriksa daftar model. Izin chat dikonfirmasi saat pertanyaan pertama berhasil. Biaya API mengikuti proyek Google yang dipilih.'),
           link('Buka Google AI Studio ↗','https://aistudio.google.com/apikey'),
           link('Cek benefit Google AI Pro ↗','https://developers.google.com/profile/help/benefits')));
       }else{
