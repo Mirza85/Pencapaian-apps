@@ -86,6 +86,9 @@
         bar.appendChild(r.syncBtn);
         bar.appendChild(r.demoBtn);
         bar.appendChild(r.modeBadge);
+        r.ai=h('button',{type:'button',class:'ai-launch',text:'✦ Tanya AI'});
+        r.ai.onclick=function(){Z.openAI('chat',state.shopId,state.month,state.fn==='performance'?report.range():null);};
+        bar.appendChild(r.ai);
       }
     });
 
@@ -516,6 +519,7 @@
       var isRev = hy.isReviewerRole();
       var isAdmin = hy.isAdminRole && hy.isAdminRole();
       if (isRev) state.demo = true;
+      r.ai.hidden=isRev || state.demo;
       r.fnSel.querySelector('[value=auto]').hidden = !isAdmin;
       if (!isAdmin && ['connect','auto'].includes(state.fn)) state.fn = 'returns';
       var connectOpt = r.fnSel.querySelector('option[value="connect"]');

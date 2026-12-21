@@ -1234,6 +1234,7 @@
     disconnectShopeeShop: disconnectShopeeShop,
     refreshShopeeShop: refreshShopeeShop,
     saveShopeeUserId: saveShopeeUserId,
+    gemini: payload => apiJson('/api/shopee/gemini',{method:'POST',body:JSON.stringify(payload)}),
     autoShopee: (payload) => apiJson('/api/shopee/auto-sync', payload
       ? {method:'POST',body:JSON.stringify(payload)} : {method:'GET'}),
     readMarketingArchive: readMarketingArchive,

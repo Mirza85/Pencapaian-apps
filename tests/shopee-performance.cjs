@@ -5,7 +5,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),vm=require('nod
 
 function worker(role,store) {
   const ctx={URL,Response,Request,console,session:{role},fetch(){throw Error('Unexpected outbound request');}};
-  const code=fs.readFileSync('backend/worker.js','utf8').replace(/^export \{ ShopeeClock .*$/m,'').replace('export default {','const worker = {');
+  const code=fs.readFileSync('backend/worker.js','utf8').replace(/^export \{ (?:GeminiDesk|ShopeeClock) .*$/gm,'').replace('export default {','const worker = {');
   vm.runInNewContext(code+'\nrequireSession = async () => session;',ctx);
   return async url => {
     const env={ZYMUNO_KV:{async get(k){return store[k] == null ? null : JSON.stringify(store[k]);}}};
@@ -52,6 +52,10 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
           return r.fulfill({json:{ok:true,items:body.payload.fn==='ads'?[1,2].map(i=>({shop_id:'1',date:'2026-12-0'+i,expense:10000,broad_gmv:50000,orders:1})):[]}});
         }
         return r.fulfill({json:{ok:true,errors:{}}});
+      }
+      if(url.pathname==='/api/shopee/gemini'){
+        const me={admin:role==='admin',limit:20,used:0,tokens:{workspace:0,personal:0},personal:true,pro:true,connected:true};
+        return r.fulfill({json:{ok:true,me,date:'2026-12-21',workspace:true,shops:[{id:'1',name:'Contoh'}],history:[],users:[me],budget:0,spent:0}});
       }
       if(url.pathname==='/api/shopee/auto-sync')return r.fulfill({json:{ok:true,enabled:true,live:true,shops:3,sheets:true,heartbeat:Date.now(),intervals:{orders:1,ads:1,returns:3},jobs:[],history:[]}});
       if(url.pathname.startsWith('/api/shopee/')){
@@ -103,6 +107,22 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
       await p.selectOption(fn,'performance');
       await p.waitForSelector('.spm-kpi');
       assert(!requests.includes('/api/shopee/sync'));
+    }
+    if(role==='reviewer') assert(!(await p.locator('.ai-launch').isVisible()));
+    else{
+      await p.locator('.ai-launch').click();
+      const dialog=p.locator('#ai-desk');
+      await dialog.locator('textarea').waitFor();
+      await dialog.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+      await shot('gemini-'+role);
+      assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+      await dialog.getByText('Koneksi',{exact:true}).click();
+      assert.equal(await dialog.locator('input[type=password]').count(),role==='admin'?2:1);
+      if(role==='admin'){
+        await dialog.getByText('Kuota tim').click();
+        await dialog.getByText('Simpan kuota').waitFor();
+      }
+      await dialog.getByText('Tutup').click();
     }
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}

@@ -33,6 +33,10 @@
       {
         "name": "SHOPEE_CLOCK",
         "class_name": "ShopeeClock"
+      },
+      {
+        "name": "AI_DESK",
+        "class_name": "GeminiDesk"
       }
     ]
   },
@@ -42,6 +46,10 @@
       "new_sqlite_classes": [
         "ShopeeClock"
       ]
+    },
+    {
+      "tag": "gemini-v1",
+      "new_sqlite_classes": ["GeminiDesk"]
     }
   ],
   "vars": {

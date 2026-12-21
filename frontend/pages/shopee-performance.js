@@ -271,7 +271,7 @@
             data.sources[k]?.lastSync?new Date(data.sources[k].lastSync).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB':'—'])),
         note('Tanda — berarti tidak ada baris atau pembagi tidak valid. Hari tanpa aktivitas bisa tidak memiliki baris. Tanggal sinkronisasi berlaku per sumber, bukan per toko.')));
     }
-    return {load,ready:hy=>!!data && data.session===hy.getSession()?.token,
+    return {load,range:()=>[from.value,to.value],ready:hy=>!!data && data.session===hy.getSession()?.token,
       clear(){data=null;clear(root);},
       filter(id){shop=id;render();},
       show(next,id){

@@ -487,6 +487,7 @@
       var u = sess && sess.user;
       if (!u) {
         Z.workspace.close();
+        Z.closeAI();
         if (back) back.hidden = false;
         if (userBox) userBox.hidden = true;
         if (logoutBtn) logoutBtn.hidden = true;
@@ -501,6 +502,7 @@
       if (userNm) userNm.textContent = u.displayName || u.username;
       $('#z-avatar').textContent = userNm.textContent.trim().split(/\s+/).slice(0,2).map(function (s) { return s[0]; }).join('').toUpperCase();
       if (userRl) userRl.textContent = roleLabel(u.role);
+      $('#ai-settings').hidden = u.role === 'reviewer';
       if (cfgBtn) cfgBtn.hidden = u.role !== 'admin';
       if (onlineWrap) onlineWrap.hidden = u.role !== 'admin';
       startHeartbeat();

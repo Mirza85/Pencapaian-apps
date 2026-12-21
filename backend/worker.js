@@ -40,6 +40,7 @@ const DEFAULT_ADMIN_PASS = 'admin';
 const REVIEWER_USER = 'shopee_reviewer';
 const REVIEWER_PASS = 'ShopeeReview#2026';
 
+export { GeminiDesk } from './gemini.js';
 export { ShopeeClock } from './sync-clock.js';
 
 function syncClock(env) {
@@ -189,14 +190,16 @@ async function removePresence(env, sid) {
   await kvPutJson(env, KV_KEYS.AUTH_PRESENCE, { sessions });
 }
 
-function getAuthSecret(env) {
-  return String(env.AUTH_SECRET || 'zymuno-cloudflare-session-secret-2026');
+async function getAuthSecret(env) {
+  if(env.AUTH_SECRET) return env.AUTH_SECRET;
+  const raw=await env.AI_DESK.getByName('vault').secret('session');
+  return btoa(String.fromCharCode(...raw));
 }
 
 async function signSessionToken(payloadObj, env) {
   const enc = new TextEncoder();
   const bodyB64 = btoa(String.fromCharCode(...enc.encode(JSON.stringify(payloadObj))));
-  const sigHex = await hmacSha256Hex(getAuthSecret(env), bodyB64);
+  const sigHex = await hmacSha256Hex(await getAuthSecret(env), bodyB64);
   return bodyB64 + '.' + sigHex;
 }
 
@@ -204,7 +207,7 @@ async function verifySessionToken(token, env) {
   if (!token || typeof token !== 'string' || !token.includes('.')) return null;
   const [bodyB64, sigHex] = token.split('.');
   if (!bodyB64 || !sigHex) return null;
-  const expected = await hmacSha256Hex(getAuthSecret(env), bodyB64);
+  const expected = await hmacSha256Hex(await getAuthSecret(env), bodyB64);
   if (expected !== sigHex) return null;
   try {
     const bytes = Uint8Array.from(atob(bodyB64), (c) => c.charCodeAt(0));
@@ -441,8 +444,78 @@ async function ensureValidShopToken(env, cfg, shop, allShops) {
   return updated;
 }
 
+async function handleGemini(request,env) {
+  const s=await requireSession(request,env);
+  if(!s) return jsonRes({ok:false,error:'Silakan login ulang.'},401);
+  const denied=()=>jsonRes({ok:false,error:'Akses AI tidak diizinkan.'},403);
+  if(request.method!=='POST'||!s.uid||s.role==='reviewer')return denied();
+  const rows=await kvGetJson(env,KV_KEYS.AUTH_USERS,[]);
+  const users=[...getBuiltinUsers(env),...rows].filter(u=>u.active!==false&&u.role!=='reviewer'&&u.id)
+    .map(u=>({id:String(u.id),name:u.displayName||u.username||u.email,admin:u.role==='admin',
+      login:u.username||u.email}));
+  const user=users.find(u=>u.id===s.uid&&u.login===s.username&&u.admin===(s.role==='admin'));
+  if(!user)return denied();
+  const raw=await request.text();
+  if(raw.length>5000)return jsonRes({ok:false,error:'Permintaan terlalu panjang.'},400);
+  const b=JSON.parse(raw);
+  const desk=env.AI_DESK.getByName('team');
+  let report;
+  const shops=(await kvGetJson(env,KV_KEYS.SHOPS,[])).map(x=>({id:String(x.shop_id),name:x.shop_name||String(x.shop_id)}));
+  if(b.action==='chat'){
+    const error=error=>jsonRes({ok:false,error},400);
+    if(typeof b.question!=='string'||!b.question.trim()||b.question.length>1200)return error('Pertanyaan maksimal 1.200 karakter.');
+    const valid=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().startsWith(d);
+    const today=new Date(Date.now()+25200000).toISOString().slice(0,10);
+    if(!valid(b.start)||!valid(b.end)||b.start>b.end||b.end>today||Date.parse(b.end)-Date.parse(b.start)>30*86400000)
+      return error('Pilih rentang maksimal 31 hari hingga hari ini.');
+    const selected=shops.filter(x=>b.shop==='all'||b.shop===x.id);
+    if(!selected.length)return error('Toko tidak tersedia.');
+    const months=[...new Set([b.start.slice(0,7),b.end.slice(0,7),new Date(Math.min(Date.parse(b.end),Date.parse(b.start)+86400000*15)).toISOString().slice(0,7)])];
+    const daily=[];
+    for(const shop of selected){
+      const dates=new Map();
+      for(const fn of ['orders','ads','returns']){
+        for(const ym of months){
+          const bucket=await kvGetJson(env,archiveBucketKey(fn,shop.id,ym),[]);
+          for(const r of bucket){
+            const date=String(r.date||'').slice(0,10);
+            if(!valid(date)||date<b.start||date>b.end||(fn==='returns'&&isExcludedReturnRow(r)))continue;
+            const row=dates.get(date)||{date,toko:shop.name};
+            const n=k=>Number(r[k])||0;
+            if(fn==='orders'){
+              row.omzet=n('seller_omzet')+n('fbs_omzet');
+              row.pesanan=n('seller_orders')+n('fbs_orders');
+              row.batal=n('cancelled_orders');
+              row.aov=row.pesanan?Math.round(row.omzet/row.pesanan):null;
+            }else if(fn==='ads'){
+              row.biaya=n('expense'); row.gmvIklan=n('broad_gmv');
+              row.klik=n('clicks'); row.tayang=n('impression');
+              row.roas=row.biaya?+(row.gmvIklan/row.biaya).toFixed(2):null;
+            }else{
+              row.kasusReturRefund=(row.kasusReturRefund||0)+1;
+              row.refund=(row.refund||0)+n('refund_amount');
+            }
+            dates.set(date,row);
+          }
+        }
+      }
+      daily.push(...dates.values());
+    }
+    if(!daily.length)return error('Tidak ada arsip untuk periode ini. Coba tanggal lain.');
+    report={today,scope:[b.shop==='all'?'Semua toko':selected[0].name,b.start,b.end].join(' · '),
+      tokoTerpilih:selected.map(x=>x.name),daily};
+  }
+  const result=await desk.run(user,user.admin?users:[],b,report);
+  if(b.action==='status')result.shops=shops;
+  return jsonRes(result,result.ok?200:400);
+}
+
 async function handleApi(request, url, env) {
   const path = url.pathname;
+  if(path==='/api/shopee/gemini'){
+    try {return await handleGemini(request,env);}
+    catch {return jsonRes({ok:false,error:'Layanan AI tidak tersedia. Periksa koneksi lalu coba lagi.'},503);}
+  }
 
   /* ---------- Auth Routes ---------- */
   if (path === '/api/auth/google-config' && request.method === 'GET') {
@@ -498,6 +571,7 @@ async function handleApi(request, url, env) {
     const sid = crypto.randomUUID();
     const session = {
       sid,
+      uid: String(matched.id),
       username: matched.username || email,
       email,
       displayName: matched.displayName || gInfo.name || email,
@@ -528,6 +602,7 @@ async function handleApi(request, url, env) {
     let role = null;
     let displayName = '';
     let email = '';
+    let uid;
     let canonicalUser = username;
 
     if ((username === adminUser || username.toLowerCase() === String(env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).toLowerCase()) && password === adminPass) {
@@ -552,6 +627,7 @@ async function handleApi(request, url, env) {
         const pwHash = await hashUserPassword(password);
         if (pwHash === found.passwordHash) {
           role = found.role === 'admin' ? 'admin' : 'member';
+          uid = String(found.id);
           canonicalUser = found.username || found.email || username;
           email = found.email || '';
           displayName = found.displayName || canonicalUser;
@@ -565,6 +641,7 @@ async function handleApi(request, url, env) {
     const sid = crypto.randomUUID();
     const session = {
       sid,
+      uid: uid || (role === 'admin' ? 'builtin_admin' : 'builtin_reviewer'),
       username: canonicalUser,
       email,
       displayName,

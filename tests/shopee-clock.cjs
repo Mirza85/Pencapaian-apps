@@ -9,7 +9,7 @@ function fixture() {
       sheets.push(payload);
       return Response.json({ok:!context.brokenSheet,inserted:payload.records.length,updated:0});
     }};
-  const worker=fs.readFileSync('backend/worker.js','utf8').replace(/^export \{ ShopeeClock .*$/m,'').replace('export default {','const worker = {');
+  const worker=fs.readFileSync('backend/worker.js','utf8').replace(/^export \{ (?:GeminiDesk|ShopeeClock) .*$/gm,'').replace('export default {','const worker = {');
   const clock=fs.readFileSync('backend/sync-clock.js','utf8').replace(/^import .*$/m,'').replace('export class','class');
   vm.runInNewContext(clock+'\nthis.Clock=ShopeeClock;',context);
   vm.runInNewContext(worker+'\nthis.worker=worker;',context);
