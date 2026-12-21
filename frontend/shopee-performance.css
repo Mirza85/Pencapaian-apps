@@ -1,0 +1,33 @@
+.spm,.spm-body { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); min-width:0 }
+.spm-controls,.spm-tabs {display:flex; flex-wrap:wrap; gap:10px; align-items:end}
+.spm-controls label {display:grid;gap:5px;font-size:12px;color:var(--ink-2);min-width:0}
+.spm-controls input,.spm-controls .sel {height:37px;min-width:0;max-width:100%;color:var(--ink);font:600 13px var(--font)}
+.spm-controls input {background:var(--panel);border:1px solid var(--edge);border-radius:9px;padding:6px 10px}
+.spm-goal {width:105px}
+.spm-tabs {border-bottom:1px solid var(--line);gap:18px}
+.spm-tabs button {background:none;border:0;border-bottom:2px solid transparent;padding:8px 2px;font-weight:600;cursor:pointer;color:var(--ink-2)}
+.spm-tabs button[aria-pressed=true] {border-color:var(--focus);color:var(--ink)}
+.spm-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.spm-kpi {display:grid;gap:5px;background:var(--panel);padding:16px;border:1px solid var(--line);border-radius:12px;color:var(--ink-2);font-size:13px}
+.spm-kpi strong {font-size:clamp(18px,2vw,26px);letter-spacing:-.035em;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.spm-kpi small {font-size:12px}
+.spm-warning {font-size:13px;border-left:3px solid var(--c-iklan);background:var(--sunk);color:var(--ink-2);padding:10px 14px;border-radius:4px}
+.spm-card {display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.spm-scroll {overflow:auto;max-height:415px;min-width:0}
+.spm-scroll table.narrow {width:100%;max-width:none;white-space:nowrap}
+.spm-scroll th {position:sticky;top:0;background:var(--sunk);z-index:1}
+.spm-scroll td:first-child {max-width:330px;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.spm-bar {padding:5px 8px;background:linear-gradient(90deg,color-mix(in srgb,var(--focus) 15%,transparent) var(--fill),transparent var(--fill));border-radius:5px}
+.spm summary {cursor:pointer;font-weight:600}
+.spm details[open] summary {margin-bottom:12px}
+@media(max-width:1000px){.spm-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){
+  .spm-controls {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .spm-controls label:first-child {grid-column:1/-1}
+  .spm-controls input,.spm-controls .sel {width:100%;font-size:12px}
+  .spm-tabs {justify-content:space-between;gap:3px;font-size:12px}
+  .spm-grid {gap:8px}
+  .spm-kpi {padding:11px;font-size:12px}
+  .spm-kpi small {font-size:11px}
+  [data-page="shopee-api"] .filters {position:static}
+}

@@ -869,6 +869,35 @@
   function getShopeeShops() { return apiJson('/api/shopee/shops', { method: 'GET' }); }
   function disconnectShopeeShop(shopId) { clearSkuCache(); return apiJson('/api/shopee/shops?shop_id=' + encodeURIComponent(shopId), { method: 'DELETE' }); }
   function refreshShopeeShop(shopId) { clearSkuCache(); return apiJson('/api/shopee/shops', { method: 'POST', body: JSON.stringify({ shop_id: shopId }) }); }
+  // Read-only reporting. Never invoke sync or import while opening a dashboard.
+  async function readMarketingArchive(fn, demo) {
+    const res = await apiJson('/api/shopee/archive?fn=' + encodeURIComponent(fn) +
+      '&shop_id=all&month=all&demo=' + (demo ? '1' : '0'), { method: 'GET' });
+    if (!Array.isArray(res.items) || Boolean(res.isDemo) !== Boolean(demo)) {
+      throw new Error('Respons arsip tidak sesuai mode.');
+    }
+    res.source = demo ? 'Demo' : 'KV';
+    if (!demo && !res.items.length && isAdminRole() && getConfig().appsScriptUrl) {
+      const sheet = await getShopeeArchiveFromSheet({ fn, month:'all', shop_id:'all' });
+      if (sheet.items && sheet.items.length) {
+        res.items = sheet.items;
+        res.source = 'Sheets';
+        res.lastSync = '';
+        if (fn === 'ads') {
+          const unique = new Map();
+          for (const row of res.items) {
+            const campaigns = row.campaigns_json || row.campaigns;
+            if (!Array.isArray(campaigns)) continue;
+            for (const c of campaigns) {
+              if (c.shop_id && c.month && c.campaign_id) unique.set([c.shop_id,c.month,c.campaign_id].join('|'),c);
+            }
+          }
+          res.campaigns = Array.from(unique.values());
+        }
+      }
+    }
+    return res;
+  }
   function fetchShopeeData(opts) {
     const fn = (opts && opts.fn) || 'returns';
     const shopId = (opts && opts.shop_id) || 'all';
@@ -954,7 +983,7 @@
     let sheetResult = null;
     if (isAdminRole() && Array.isArray(res.touchedItems) && res.touchedItems.length && getConfig().appsScriptUrl) {
       try {
-        sheetResult = await saveShopeeArchiveToSheet(fn, res.touchedItems, res.campaigns);
+        sheetResult = await saveShopeeArchiveToSheet(fn, res.touchedItems, res.touchedCampaigns || res.campaigns);
       } catch (e) {
         sheetResult = { ok: false, error: e && e.message ? e.message : String(e) };
       }
@@ -1205,6 +1234,9 @@
     disconnectShopeeShop: disconnectShopeeShop,
     refreshShopeeShop: refreshShopeeShop,
     saveShopeeUserId: saveShopeeUserId,
+    autoShopee: (payload) => apiJson('/api/shopee/auto-sync', payload
+      ? {method:'POST',body:JSON.stringify(payload)} : {method:'GET'}),
+    readMarketingArchive: readMarketingArchive,
     fetchShopeeData: fetchShopeeData,
     syncShopeeData: syncShopeeData,
     syncShopeeOrdersIncremental: syncShopeeOrdersIncremental,

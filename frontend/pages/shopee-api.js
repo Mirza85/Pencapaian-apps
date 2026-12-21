@@ -7,7 +7,7 @@
   var shopeeApiPage = (function () {
     var pg = { id: 'shopee-api', nav: 'shopee-api', r: {}, redraws: [] };
     pg.el = h('section', { class: 'page', 'data-page': 'shopee-api', hidden: true });
-    var state = { fn: 'returns', retCat: 'all', shopId: 'all', month: '', syncDays: 30, forceOrders: false, demo: false, loading: false, seq: 0, syncing: false, lastData: null, cfg: null, shops: null, msg: '', msgErr: false, upStatus: '', upErr: false };
+    var state = { fn: 'performance', retCat: 'all', shopId: 'all', month: '', syncDays: 30, forceOrders: false, demo: false, loading: false, seq: 0, syncing: false, lastData: null, cfg: null, shops: null, msg: '', msgErr: false, upStatus: '', upErr: false };
     var SP_MONTH_NAMES = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
     function fmtMonthYm(ym) {
       if (!ym || ym === 'all') return 'Semua Bulan';
@@ -20,14 +20,18 @@
       extra: function (bar) {
         var r = pg.r;
         r.fnSel = h('select', { class: 'sel', 'aria-label': 'Fungsi API Shopee' },
+          h('option', { value: 'performance', text: 'Ringkasan Performa' }),
           h('option', { value: 'returns', text: 'Data Return & Refund' }),
           h('option', { value: 'orders', text: 'Data Pesanan (Gudang vs FBS)' }),
           h('option', { value: 'ads', text: 'Data Iklan' }),
           h('option', { value: 'livestream', text: 'Live Streaming' }),
           h('option', { value: 'video', text: 'Shopee Video' }),
+          h('option', { value: 'auto', text: 'Jadwal & Riwayat Sync' }),
           h('option', { value: 'connect', text: 'Koneksi Toko & Key' })
         );
         r.fnSel.addEventListener('change', function (e) {
+          if (state.syncing) { r.fnSel.value = state.fn; return; }
+          state.lastData = null;
           state.fn = e.target.value;
           state.msg = ''; state.upStatus = '';
           loadShopee(false);
@@ -49,6 +53,7 @@
         r.shopSel = h('select', { class: 'sel', 'aria-label': 'Toko Shopee' }, h('option', { value: 'all', text: 'Semua Toko Shopee' }));
         r.shopSel.addEventListener('change', function (e) {
           state.shopId = e.target.value;
+          if (state.fn === 'performance') return report.filter(state.shopId);
           loadShopee(false);
         });
         r.monthSel = h('select', { class: 'sel', 'aria-label': 'Filter Bulan Shopee' },
@@ -103,8 +108,10 @@
     r.chPanel = h('section', { class: 'panel' }, h('div', { class: 'p-head' }, h('div', null, r.chHead, r.chSub), r.chLeg), r.chHost);
     r.tbHead = h('h2'); r.tbSub = h('p', { class: 'p-sub' }); r.tbHost = h('div', { class: 'tscroll' });
     r.tbPanel = h('section', { class: 'panel' }, h('div', { class: 'p-head' }, h('div', null, r.tbHead, r.tbSub)), r.tbHost);
+    r.performance = h('section', { class:'spm', hidden:true });
+    var report = Z.shopeePerformance(r.performance);
     r.cfgWrap = h('div', { class: 'stack', hidden: true });
-    r.content.appendChild(h('div', { class: 'stack' }, r.msgBox, r.mediaPanel, r.eqBox, r.minis, r.bkPanel, r.chPanel, r.tbPanel, r.cfgWrap));
+    r.content.appendChild(h('div', { class: 'stack' }, r.msgBox, r.performance, r.mediaPanel, r.eqBox, r.minis, r.bkPanel, r.chPanel, r.tbPanel, r.cfgWrap));
 
     function setBanner(text, isErr) {
       state.msg = text || '';
@@ -264,7 +271,7 @@
 
     function runSyncShopee() {
       var hy = window.ZymunoHybrid;
-      if (!hy || hy.isReviewerRole() || state.demo || state.syncing) return;
+      if (!hy || hy.isReviewerRole() || state.demo || state.syncing || state.fn === 'performance') return;
       state.syncing = true;
       r.syncBtn.disabled = true;
       r.syncBtn.textContent = 'Menyinkronkan...';
@@ -509,29 +516,78 @@
       var isRev = hy.isReviewerRole();
       var isAdmin = hy.isAdminRole && hy.isAdminRole();
       if (isRev) state.demo = true;
-      if (!isAdmin && state.fn === 'connect') state.fn = 'returns';
+      r.fnSel.querySelector('[value=auto]').hidden = !isAdmin;
+      if (!isAdmin && ['connect','auto'].includes(state.fn)) state.fn = 'returns';
       var connectOpt = r.fnSel.querySelector('option[value="connect"]');
       if (connectOpt) connectOpt.hidden = !isAdmin;
       reqFn = state.fn;
       r.fnSel.value = reqFn;
       r.retSeg.hidden = reqFn !== 'returns';
-      var showDataCtl = reqFn !== 'connect';
+      var isReport = reqFn === 'performance';
+      var showDataCtl = !['connect','auto'].includes(reqFn) && !isReport;
+      r.performance.hidden = !isReport;
+      r.shopSel.hidden = ['connect','auto'].includes(reqFn);
       r.monthSel.hidden = !showDataCtl;
       r.syncDaysSel.hidden = !showDataCtl || !isAdmin || isRev || state.demo;
       r.syncBtn.hidden = !showDataCtl || !isAdmin || isRev || state.demo;
       r.demoBtn.hidden = isRev;
       r.demoBtn.textContent = state.demo ? 'Kembali ke Live API' : 'Preview Demo';
 
+      if (reqFn === 'auto') {
+        pg.redraws = [];
+        report.clear();
+        [r.mediaPanel,r.eqBox,r.minis,r.chPanel,r.tbPanel,r.bkPanel,r.demoBtn].forEach(function (box) { box.hidden = true; });
+        r.cfgWrap.hidden = false;
+        r.modeBadge.textContent = 'Admin';
+        r.modeBadge.className = 'sp-badge live';
+        r.sub.textContent = 'Jadwal otomatis • Zona waktu Jakarta';
+        setBanner('', false);
+        clear(r.cfgWrap);
+        setStatus(pg,false,'Memuat status…');
+        Z.renderShopeeClock(r.cfgWrap,hy,()=>mySeq===state.seq,(text,err)=>{
+          state.loading=false;
+          setStatus(pg,err,text);
+          r.stamp.textContent='Status '+new Date().toLocaleTimeString('id-ID');
+        });
+        return;
+      }
+      if (isReport) {
+        pg.redraws = [];
+        [r.mediaPanel,r.cfgWrap,r.eqBox,r.minis,r.chPanel,r.tbPanel,r.bkPanel].forEach(function (box) { box.hidden = true; });
+        setBanner('', false);
+        r.modeBadge.textContent = state.demo ? 'Demo' : 'Arsip';
+        r.modeBadge.className = 'sp-badge ' + (state.demo ? 'demo' : 'live');
+        r.sub.textContent = 'Ringkasan performa • Data tersimpan di Zymuno KV dan Google Sheets';
+        r.shopSel.disabled = true;
+        state.lastData = null;
+        r.stamp.textContent = '';
+        clear(r.performance);
+        setStatus(pg, false, 'Membaca arsip toko…');
+        report.load(hy, state.demo).then(function (data) {
+          if (mySeq !== state.seq) return;
+          state.loading = false;
+          if (!data.shops.some(function (s) { return s.shop_id === state.shopId; })) state.shopId = 'all';
+          populateShops(data.shops);
+          r.shopSel.disabled = false;
+          report.show(data, state.shopId);
+          setStatus(pg, !!data.failures.length, data.failures.length ? 'Arsip tidak terbaca · ' + data.failures.join(', ') : (state.demo ? 'Simulasi untuk pratinjau.' : 'Filter memakai arsip lokal sesi ini. Muat ulang untuk membaca ulang arsip.'));
+        }).catch(function (err) {
+          if (mySeq !== state.seq) return;
+          state.loading = false;
+          setStatus(pg, true, 'Gagal membaca arsip. ' + err.message);
+        });
+        return;
+      }
+      r.shopSel.disabled = false;
+      report.clear();
       Promise.all([hy.getShopeeConfig(), hy.getShopeeShops()]).then(function (meta) {
         if (mySeq !== state.seq) return;
         state.cfg = meta[0];
         state.shops = (meta[1] && meta[1].shops) || [];
-        var demoList = state.shops.length ? state.shops : [
-          { shop_id: '9001001', shop_name: 'Zymuno.id', env: 'sandbox' },
-          { shop_id: '9001002', shop_name: 'Zymuno Fit', env: 'sandbox' }
-        ];
-        populateShops(demoList);
-        var useDemo = isRev || state.demo || state.shops.length === 0;
+        var choices = (isRev || state.demo) ? [{shop_id:'9001001',shop_name:'Zymuno.id'}, {shop_id:'9001002',shop_name:'Zymuno Fit'}] : state.shops;
+        if (!choices.some(function (s) { return String(s.shop_id) === state.shopId; })) state.shopId = 'all';
+        populateShops(choices);
+        var useDemo = isRev || state.demo;
         r.modeBadge.textContent = isRev ? 'Reviewer Sandbox' : (useDemo ? 'Sandbox Demo' : (state.cfg.envMode === 'live' ? 'Live API' : 'Sandbox Live'));
         r.modeBadge.className = 'sp-badge ' + (useDemo ? 'demo' : 'live');
         r.syncDaysSel.hidden = !showDataCtl || !isAdmin || useDemo;
@@ -570,10 +626,19 @@
 
     pg.draw = function () { pg.redraws.forEach(function (fn) { fn(); }); };
     pg.render = function () {
+      if (state.fn === 'auto') { if (!state.loading) loadShopee(false); return; }
+      if (state.fn === 'performance') {
+        if (!state.loading && !report.ready(window.ZymunoHybrid)) loadShopee(false);
+        return;
+      }
       if (!state.lastData && !state.cfg) loadShopee(false);
       else if (state.fn === 'connect') renderConnectView();
       else if (state.lastData) renderDataView(state.lastData);
     };
+    window.addEventListener('zymuno:unauthorized', function () {
+      state.seq++; state.loading = false; state.lastData = null; state.cfg = null;
+      report.clear();
+    });
     pg.setNoticeFromRedirect = function (txt, isErr) {
       state.msg = txt; state.msgErr = !!isErr; state.fn = 'connect';
       loadShopee(true);

@@ -40,7 +40,16 @@ const DEFAULT_ADMIN_PASS = 'admin';
 const REVIEWER_USER = 'shopee_reviewer';
 const REVIEWER_PASS = 'ShopeeReview#2026';
 
+export { ShopeeClock } from './sync-clock.js';
+
+function syncClock(env) {
+  return env.SHOPEE_CLOCK.getByName(KV_KEYS.ARCHIVE_INDEX);
+}
+
 export default {
+  async scheduled(event, env) {
+    await scheduledShopee(env, event.scheduledTime);
+  },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {
@@ -267,7 +276,12 @@ async function shopeePublicCall(cfg, path, method, queryExtra = {}, bodyObj = nu
     if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
   });
 
+  if (cfg.meter) {
+    if (cfg.meter.requests>=43) throw Error('quota');
+    cfg.meter.requests++;
+  }
   const resp = await fetch(url.toString(), {
+    signal: cfg.meter ? AbortSignal.timeout(12000) : undefined,
     method,
     headers: bodyObj ? { 'Content-Type': 'application/json' } : undefined,
     body: bodyObj ? JSON.stringify(bodyObj) : undefined,
@@ -311,7 +325,12 @@ async function shopeeShopCall(cfg, shop, path, method, params = {}, bodyObj = nu
     }
   });
 
+  if (cfg.meter) {
+    if (cfg.meter.requests>=43) throw Error('quota');
+    cfg.meter.requests++;
+  }
   const resp = await fetch(url.toString(), {
+    signal: cfg.meter ? AbortSignal.timeout(12000) : undefined,
     method,
     headers: bodyObj ? { 'Content-Type': 'application/json' } : undefined,
     body: bodyObj ? JSON.stringify(bodyObj) : undefined,
@@ -358,7 +377,12 @@ async function shopeeUserCall(cfg, shop, userId, path, method, params = {}, body
     }
   });
 
+  if (cfg.meter) {
+    if (cfg.meter.requests>=43) throw Error('quota');
+    cfg.meter.requests++;
+  }
   const resp = await fetch(url.toString(), {
+    signal: cfg.meter ? AbortSignal.timeout(12000) : undefined,
     method,
     headers: bodyObj ? { 'Content-Type': 'application/json' } : undefined,
     body: bodyObj ? JSON.stringify(bodyObj) : undefined,
@@ -863,6 +887,23 @@ async function handleApi(request, url, env) {
     return jsonRes({ ok: false, error: 'Silakan login terlebih dahulu.' }, 401);
   }
 
+  if (path === '/api/shopee/auto-sync') {
+    if (session.role !== 'admin') return jsonRes({ok:false,error:'Khusus admin.'},403);
+    if (!env.SHOPEE_CLOCK) return jsonRes({ok:false,error:'Koordinator belum terpasang.'},503);
+    const clock=syncClock(env);
+    if (request.method==='GET') {
+      const cfg=await getShopeeConfig(env);
+      const shops=await kvGetJson(env,KV_KEYS.SHOPS,[]);
+      return jsonRes({ok:true,...await clock.status(),live:cfg.envMode==='live' && !!cfg.partnerKey,
+        shops:shops.filter(s=>s.env==='live').length, sheets:Boolean(env.SHOPEE_SHEET_URL)});
+    }
+    if (request.method==='POST') {
+      const input=await request.json().catch(()=>null);
+      if (!input || typeof input!=='object') return jsonRes({ok:false,error:'Pengaturan tidak valid.'},400);
+      return jsonRes({ok:true,...await clock.configure(input)});
+    }
+  }
+
   if (path === '/api/shopee/config') {
     const cfg = await getShopeeConfig(env);
     if (request.method === 'GET') {
@@ -986,13 +1027,17 @@ async function handleApi(request, url, env) {
     }
   }
 
-  if (path === '/api/shopee/data' && request.method === 'GET') {
+  if ((path === '/api/shopee/data' || path === '/api/shopee/archive') && request.method === 'GET') {
+    const archiveOnly = path === '/api/shopee/archive';
     const fn = url.searchParams.get('fn') || 'returns';
     const shopFilter = url.searchParams.get('shop_id') || 'all';
     const monthParam = url.searchParams.get('month') || '';
     const days = Math.min(90, Math.max(1, Number(url.searchParams.get('days') || 30)));
     const wantDemo = url.searchParams.get('demo') === '1' || session.role === 'reviewer';
 
+    if (archiveOnly && !['orders','ads','returns','livestream','video'].includes(fn)) {
+      return jsonRes({ ok:false, error:'Jenis arsip tidak dikenal.' }, 400);
+    }
     if (wantDemo) {
       return jsonRes(buildShopeeDemoPayload(fn, shopFilter, monthParam || 'all', days));
     }
@@ -1004,7 +1049,7 @@ async function handleApi(request, url, env) {
         : shops.filter((s) => String(s.shop_id) === String(shopFilter));
 
     if (!selected.length) {
-      const importedArchive = await readArchivePayload(env, fn, [], monthParam, shopFilter);
+      const importedArchive = await readArchivePayload(env, fn, [], monthParam, shopFilter, archiveOnly);
       if (importedArchive.items.length) {
         return jsonRes({
           ok: true,
@@ -1028,12 +1073,12 @@ async function handleApi(request, url, env) {
       });
     }
 
-    let archive = await readArchivePayload(env, fn, selected, monthParam, shopFilter);
+    let archive = await readArchivePayload(env, fn, selected, monthParam, shopFilter, archiveOnly);
     const warnings = [];
     let syncedNow = false;
 
-    // Initial auto-sync only for Admin when archive is empty for returns / ads / sku so members stay read-only
-    if (!archive.items.length && session.role === 'admin' && (fn === 'returns' || fn === 'ads' || fn === 'sku')) {
+    // Only the separate SKU browser retains its initial sync. Reports never contact Shopee on GET.
+    if (!archive.items.length && session.role === 'admin' && !archiveOnly && fn === 'sku') {
       const cfg = await getShopeeConfig(env);
       const syncRes = await syncShopeeFn(env, cfg, fn, selected, shops, days, {});
       if (syncRes.warnings.length) warnings.push(...syncRes.warnings);
@@ -1079,6 +1124,9 @@ async function handleApi(request, url, env) {
       body = {};
     }
     const fn = String(body.fn || 'returns').toLowerCase();
+    if (env.SHOPEE_CLOCK && ['orders','returns','ads'].includes(fn) && !await syncClock(env).manual()) {
+      return jsonRes({ok:false,error:'Auto sync sedang berjalan. Ulangi setelah pekerjaan selesai.'},409);
+    }
     const shopFilter = String(body.shop_id || 'all');
     const monthParam = String(body.month || '');
     const days = Math.min(90, Math.max(1, Number(body.days || 30)));
@@ -1113,6 +1161,7 @@ async function handleApi(request, url, env) {
       items: archive.items,
       campaigns: archive.campaigns,
       touchedItems: syncRes.touchedItems,
+      touchedCampaigns: syncRes.touchedCampaigns,
       warnings: syncRes.warnings,
     });
   }
@@ -1135,6 +1184,9 @@ async function handleApi(request, url, env) {
     }
     if (!records.length) {
       return jsonRes({ ok: false, error: 'Tidak ada baris data untuk disimpan.' }, 400);
+    }
+    if (env.SHOPEE_CLOCK && ['orders','returns','ads'].includes(fn) && !await syncClock(env).manual()) {
+      return jsonRes({ok:false,error:'Auto sync sedang berjalan. Ulangi setelah pekerjaan selesai.'},409);
     }
     const touchedMonths = await upsertArchiveBatch(env, fn, records, campaigns);
     return jsonRes({
@@ -1280,7 +1332,11 @@ async function upsertArchiveBatch(env, fn, records, campaignSummaries = []) {
       const cKey = archiveCampaignKey(shopId, ym);
       const existing = await kvGetJson(env, cKey, []);
       const byCid = new Map(existing.map((x) => [`${x.shop_id}|${x.campaign_id}`, x]));
-      rows.forEach((x) => byCid.set(`${x.shop_id}|${x.campaign_id}`, x));
+      rows.forEach((x) => {
+        const key = x.shop_id+'|'+x.campaign_id;
+        const old=byCid.get(key);
+        byCid.set(key,old?.days && !x.days ? {...x,days:old.days} : x);
+      });
       const merged = Array.from(byCid.values()).sort((a, b) => Number(b.expense || 0) - Number(a.expense || 0));
       await kvPutJson(env, cKey, merged.slice(0, 60));
     }
@@ -1291,7 +1347,7 @@ async function upsertArchiveBatch(env, fn, records, campaignSummaries = []) {
   return Array.from(touchedMonths).sort((a, b) => b.localeCompare(a));
 }
 
-async function readArchivePayload(env, fn, selectedShops, requestedMonth, shopFilter = 'all') {
+async function readArchivePayload(env, fn, selectedShops, requestedMonth, shopFilter = 'all', archiveOnly = false) {
   const index = await getArchiveIndex(env);
   if (fn === 'sku') {
     const skuIndex = await kvGetJson(env, KV_KEYS.SKU_INDEX, { shopIds: [], lastSync: '' });
@@ -1389,11 +1445,12 @@ async function readArchivePayload(env, fn, selectedShops, requestedMonth, shopFi
       if (fn === 'ads') {
         const camps = await kvGetJson(env, archiveCampaignKey(sid, ym), []);
         camps.forEach((c) => {
-          const ck = `${c.shop_id}|${c.campaign_id}`;
+          const ck = [c.shop_id, c.campaign_id, archiveOnly ? ym : ""].join("|");
           const prev = campMap.get(ck);
           if (!prev || effectiveMonth === 'all') {
             if (!prev) {
-              campMap.set(ck, { ...c });
+              const { days, ...summary } = c;
+              campMap.set(ck, { ...summary, month: ym });
             } else {
               prev.expense += Number(c.expense || 0);
               prev.broad_gmv += Number(c.broad_gmv || 0);
@@ -1450,7 +1507,7 @@ async function syncShopeeOrdersChunk(env, cfg, rawShop, allShops, body = {}) {
     ? String(body.date)
     : wibDateFromSec(nowSec);
   const dayStartSec = Math.floor(Date.parse(dateStr + 'T00:00:00+07:00') / 1000);
-  const dayEndSec = Math.min(nowSec, dayStartSec + 86399);
+  const dayEndSec = Math.min(nowSec, dayStartSec + 86399, cfg.meter?.cutoff || nowSec);
   const warnings = [];
   if (!Number.isFinite(dayStartSec) || dayStartSec > nowSec || dayEndSec < dayStartSec) {
     return {
@@ -1491,7 +1548,8 @@ async function syncShopeeOrdersChunk(env, cfg, rawShop, allShops, body = {}) {
   let unpaidOrders = 0;
   let cancelledOrders = 0;
   const validSns = [];
-  const seenSns = new Set();
+  const seenSns = new Set(cfg.meter?.seen || []);
+  const listed = new Map();
 
   // Keep enough subrequest budget reserved so every valid order_sn fetched in this slice gets get_order_detail
   while (listPages < 10 && validSns.length < 650 && subreqBudget.used < 18) {
@@ -1518,8 +1576,10 @@ async function syncShopeeOrdersChunk(env, cfg, rawShop, allShops, body = {}) {
         cancelledOrders++;
       } else {
         validSns.push(osn);
+        listed.set(osn,st);
       }
     }
+    if (cfg.meter && (!Array.isArray(resp.order_list) || (resp.more && (!resp.next_cursor || resp.next_cursor===cursor || !list.length)))) throw Error('order-list');
     const nextCur = String(resp.next_cursor || '');
     hasMore = Boolean(resp.more && nextCur);
     cursor = nextCur;
@@ -1534,17 +1594,25 @@ async function syncShopeeOrdersChunk(env, cfg, rawShop, allShops, body = {}) {
   let fbsOrders = 0, fbsQty = 0, fbsOmzet = 0;
   const skuMap = new Map();
 
-  for (let i = 0; i < validSns.length; i += 50) {
+  // Reuse minimal item facts only when the latest list still has the same status.
+  const cache=cfg.meter?.cache;
+  const missing=cache?validSns.filter(sn=>!listed.get(sn)||cache.get(sn)?.order_status!==listed.get(sn)):validSns;
+  const hits=cache?validSns.filter(sn=>listed.get(sn)&&cache.get(sn)?.order_status===listed.get(sn)).map(sn=>cache.get(sn)):[];
+  if (cfg.meter) cfg.meter.seen=Array.from(seenSns);
+  const batches=[];
+  if (hits.length) batches.push(null);
+  for (let i=0;i<missing.length;i+=50) batches.push(missing.slice(i,i+50));
+  for (const chunk of batches) {
     if (!canCall()) {
       warnings.push(`${shop.shop_name} (${dateStr}): Sebagian detail pesanan terpotong kuota subrequest.`);
       break;
     }
-    const chunk = validSns.slice(i, i + 50);
-    const dRes = await countedShopCall(shop, '/api/v2/order/get_order_detail', 'GET', {
+    const dRes = !chunk ? {response:{order_list:hits}} : await countedShopCall(shop, '/api/v2/order/get_order_detail', 'GET', {
       order_sn_list: chunk.join(','),
       response_optional_fields: 'fulfillment_flag,item_list,total_amount,package_list',
     });
     const orders = (dRes.response && dRes.response.order_list) || [];
+    if (cfg.meter && chunk && (orders.length!==chunk.length || !chunk.every(sn=>orders.some(x=>x.order_sn===sn)))) throw Error('partial-order');
     for (const ord of orders) {
       const st = String(ord.order_status || '').toUpperCase();
       if (st === 'UNPAID') {
@@ -1561,6 +1629,15 @@ async function syncShopeeOrdersChunk(env, cfg, rawShop, allShops, body = {}) {
       const isFbs = ff === 'fulfilled_by_shopee' || (!ff && pkgsFbs);
 
       const itemList = Array.isArray(ord.item_list) ? ord.item_list : [];
+      if (cfg.meter && !itemList.length) throw Error('partial-order');
+      if (cache && chunk) {
+        const compactItems=itemList.map(({item_id,model_sku,item_sku,item_name,model_quantity_purchased,
+          model_discounted_price,model_original_price})=>({item_id,model_sku,item_sku,item_name,model_quantity_purchased,
+          model_discounted_price,model_original_price}));
+        cache.set(ord.order_sn,{order_status:st,total_amount:ord.total_amount,
+          fulfillment_flag:isFbs?'fulfilled_by_shopee':'seller',item_list:compactItems});
+        cfg.meter.changed=true;
+      }
       const ordQty = itemList.reduce((s, it) => s + Number(it.model_quantity_purchased || 1), 0) || 1;
       const itemLines = itemList.map((it) => {
         const q = Number(it.model_quantity_purchased || 1);
@@ -1646,7 +1723,7 @@ async function syncShopeeOrdersChunk(env, cfg, rawShop, allShops, body = {}) {
 
 async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
   const nowSec = Math.floor(Date.now() / 1000);
-  const fromSec = nowSec - days * 86400;
+  const fromSec = cfg.meter?.since || nowSec - days * 86400;
   const nowIso = new Date().toISOString();
   const records = [];
   const campaignSummaries = [];
@@ -1746,7 +1823,8 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
                 synced_at: nowIso,
               });
             });
-            if (!res.response || !res.response.more || list.length < 100) break;
+            if (cfg.meter && res.response?.more && (pageNo>=7 || !list.length)) throw Error('partial');
+            if (!res.response || !res.response.more || (!cfg.meter && list.length < 100)) break;
             pageNo++;
           }
           winEnd = winStart;
@@ -1794,7 +1872,8 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
                   failedOrderSns.push(osn);
                 }
               });
-              if (!resp.more || !resp.next_cursor || oList.length < 100) break;
+              if (cfg.meter && resp.more && (!resp.next_cursor || pageLoop>=maxPages-1)) throw Error('partial');
+              if (!resp.more || !resp.next_cursor || (!cfg.meter && oList.length < 100)) break;
               cursor = String(resp.next_cursor);
               pageLoop++;
             }
@@ -2027,6 +2106,10 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
           winEnd = winStart - 86400;
         }
 
+        if (cfg.meter) {
+          const target = cfg.meter.day.split('-').reverse().join('-');
+          windows.splice(0,windows.length,{startDate:target,endDate:target});
+        }
         // 1. All CPC daily totals
         for (const w of windows) {
           const res = await shopeeShopCall(
@@ -2082,6 +2165,7 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
             batch.forEach((c) => {
               if (c && c.campaign_id) allCampaignIds.push(String(c.campaign_id));
             });
+            if (cfg.meter && listRes.response?.has_next_page && pageIdx===2) throw Error('partial');
             if (!listRes.response || !listRes.response.has_next_page || batch.length < 100) break;
           }
 
@@ -2120,10 +2204,11 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
           }
 
           const campByMonth = new Map();
+          const campaignWindows = cfg.meter ? campaignDates(cfg.meter) : windows;
           const targetIds = activeIds.length ? activeIds : Array.from(campMeta.keys());
           for (let i = 0; i < targetIds.length; i += 100) {
             const idChunk = targetIds.slice(i, i + 100).join(',');
-            for (const w of windows) {
+            for (const w of campaignWindows) {
               const perfRes = await shopeeShopCall(
                 cfg,
                 shop,
@@ -2161,7 +2246,7 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
                     dayObj[`${meta.category}_gmv`] = Number(dayObj[`${meta.category}_gmv`] || 0) + bgmv;
                   }
 
-                  if (exp > 0 || bgmv > 0 || clk > 0) {
+                  if (exp > 0 || bgmv > 0 || clk > 0 || ord > 0) {
                     const cmKey = `${shop.shop_id}|${ym}|${cid}`;
                     const prev = campByMonth.get(cmKey) || {
                       shop_id: String(shop.shop_id),
@@ -2180,6 +2265,10 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
                       clicks: 0,
                       orders: 0,
                     };
+                    if (cfg.meter) {
+                      prev.days ||= {};
+                      prev.days[isoDt]=[exp,bgmv,dgmv,imp,clk,ord];
+                    }
                     prev.expense += exp;
                     prev.broad_gmv += bgmv;
                     prev.direct_gmv += dgmv;
@@ -2292,13 +2381,14 @@ async function syncShopeeFn(env, cfg, fn, selected, allShops, days, body = {}) {
   }
 
   let touchedMonths = [];
-  if (records.length) {
+  if (!cfg.meter && records.length) {
     touchedMonths = await upsertArchiveBatch(env, fn, records, campaignSummaries);
   }
   return {
     syncedCount: records.length,
     touchedMonths,
     touchedItems: records,
+    touchedCampaigns: campaignSummaries,
     warnings,
   };
 }
@@ -2543,4 +2633,163 @@ function buildShopeeDemoPayload(fn, shopFilter, monthFilter, days) {
     campaigns: filteredCamps,
     warnings: ['Menampilkan data Sandbox Demo agar dapat diuji tanpa membuka kredensial atau omzet toko produksi.'],
   };
+}
+
+// Scheduled reporting. No SKU, live or video endpoints participate in this path.
+function campaignDates(meter) {
+  const end=Date.parse(meter.day);
+  const start=meter.seed ? Date.parse(meter.day.slice(0,8)+'01') : end;
+  const windows=[];
+  for (let t=start;t<=end;t+=28*86400000) {
+    windows.push({startDate:ddMmYyyyFromSec(t/1000),endDate:ddMmYyyyFromSec(Math.min(t+27*86400000,end)/1000)});
+  }
+  return windows;
+}
+
+function mergeCampaignDays(existing,updates,day,seed) {
+  const previous=new Map(existing.map(c=>[String(c.campaign_id),c]));
+  const next=new Map(updates.map(c=>[String(c.campaign_id),c]));
+  const rows=[];
+  for (const id of new Set([...previous.keys(),...next.keys()])) {
+    const old=previous.get(id), incoming=next.get(id);
+    if (!incoming && !old?.days) continue; // retained by archive upsert
+    const days={...old?.days};
+    if (!seed) delete days[day];
+    Object.assign(days,incoming?.days || {});
+    const row={...(incoming||old),days};
+    ['expense','broad_gmv','direct_gmv','impression','clicks','orders'].forEach((k,i)=>{
+      row[k]=Object.values(days).reduce((sum,values)=>sum+Number(values[i]||0),0);
+    });
+    rows.push(row);
+  }
+  return rows.sort((a,b)=>b.expense-a.expense).slice(0,60);
+}
+
+function combineOrderPages(prior,page) {
+  const stats={...prior};
+  const bySku=new Map();
+  for (const row of [...(prior?.sku_rows||[]),...page.sku_rows]) {
+    const key=JSON.stringify([row.item_id,row.sku||row.product_name]);
+    const part=bySku.get(key);
+    if (!part) bySku.set(key,{...row});
+    else for (const field of ['seller_orders','seller_qty','seller_omzet','fbs_orders','fbs_qty','fbs_omzet'])
+      part[field]+=row[field];
+  }
+  for (const [k,v] of Object.entries(page)) if (typeof v==='number') stats[k]=(stats[k]||0)+v;
+  stats.sku_rows=Array.from(bySku.values());
+  return stats;
+}
+
+async function readAutoOrders(env,cfg,shop,shops,job) {
+  const pending=job.pending;
+  cfg.meter.cutoff=pending?.cutoff || Math.floor(Date.now()/1000);
+  const cacheKey='shopee:auto:items:'+job.id+':'+job.day;
+  cfg.meter.seen=pending?.seen;
+  if (!job.night) cfg.meter.cache=new Map(await kvGetJson(env,cacheKey,[]));
+  const chunk=await syncShopeeOrdersChunk(env,cfg,shop,shops,{date:job.day,cursor:pending?.cursor});
+  if (chunk.warnings.length) throw Error('partial');
+  if (cfg.meter.changed) {
+    const text=JSON.stringify([...cfg.meter.cache]);
+    if (text.length<5000000) await env.ZYMUNO_KV.put(cacheKey,text,{expirationTtl:172800});
+  }
+  const stats=combineOrderPages(pending?.stats,chunk.stats);
+  if (chunk.hasMore) return {pending:{stats,seen:cfg.meter.seen,day:job.day,cutoff:cfg.meter.cutoff,cursor:chunk.nextCursor}};
+  const {sku_rows,...totals}=stats;
+  return {touchedItems:[{id:job.id+'|'+job.day,shop_id:job.id,shop_name:job.name,month:job.day.slice(0,7),
+    date:job.day,...totals,sku_json:sku_rows.sort((a,b)=>b.seller_orders+b.fbs_orders-a.seller_orders-a.fbs_orders),
+    synced_at:new Date().toISOString()}]};
+}
+
+async function mirrorScheduled(env,fn,rows,campaigns) {
+  const url=new URL(env.SHOPEE_SHEET_URL);
+  if (url.protocol!=='https:' || url.hostname!=='script.google.com' || !/^\/macros\/s\/[^/]+\/exec$/.test(url.pathname))
+    throw Error('sheet-url');
+  const records=rows.map((r,i)=>i===0 && campaigns.length ?
+    {...r,campaigns_json:campaigns.map(({days,...summary})=>summary)}:r);
+  const response=await fetch(url.href,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
+    signal:AbortSignal.timeout(45000),body:JSON.stringify({action:'saveShopeeArchive',
+      apiKey:env.SHOPEE_SHEET_KEY||'',payload:{fn,records}})});
+  if (!response.ok) throw Error('sheet-http');
+  const body=await response.json();
+  if (!body.ok || Number(body.inserted)+Number(body.updated)!==records.length) throw Error('sheet-write');
+}
+
+async function retryMirror(env,job) {
+  const rows=[];
+  for (const [ym,ids] of Object.entries(job.sheet.ids)) {
+    const stored=await kvGetJson(env,archiveBucketKey(job.fn,job.id,ym),[]);
+    const selected=stored.filter(row=>ids.includes(row.id));
+    if (selected.length!==ids.length) throw Error('pending-kv');
+    rows.push(...selected);
+  }
+  const campaigns=job.fn==='ads'?await kvGetJson(env,archiveCampaignKey(job.id,job.day.slice(0,7)),[]):[];
+  await mirrorScheduled(env,job.fn,rows,campaigns);
+  return {note:'Sheets diperbarui dari KV'};
+}
+
+async function runScheduledJob(env,cfg,job,shops) {
+  if (job.sheet) return retryMirror(env,job);
+  const shop=shops.find(x=>String(x.shop_id)===job.id);
+  const {id,day,fn}=job;
+  if (!shop || !['orders','ads','returns'].includes(fn)) throw Error('invalid-job');
+  const month=day.slice(0,7);
+  const existing=fn==='ads'?await kvGetJson(env,archiveCampaignKey(id,month),[]):[];
+  const now=Math.floor(Date.now()/1000);
+  cfg.meter.day=day;
+  cfg.meter.seed=fn==='ads' && !existing.some(c=>c.days);
+  // Late events overlap the previous return window by 10 minutes.
+  cfg.meter.since=fn==='ads'?Date.parse((cfg.meter.seed?day.slice(0,8)+'01':day)+'T00:00:00+07:00')/1000 :
+    job.night ? now-2*86400 : Math.max(now-7*86400,job.ok?Math.floor(job.ok/1000)-600:now-86400);
+  const result=fn==='orders'?await readAutoOrders(env,cfg,shop,shops,job) :
+    await syncShopeeFn(env,cfg,fn,[shop],shops,7);
+  if (result.pending) return result;
+  if (result.warnings?.length) throw Error('partial');
+  const records=result.touchedItems.filter(x=>fn!=='ads'||x.date===day);
+  if (fn==='ads' && !records.length) throw Error('ads-empty');
+  const campaigns=fn==='ads'?mergeCampaignDays(existing,result.touchedCampaigns,day,cfg.meter.seed):[];
+  const buckets=new Map(), changes=[],ids={};
+  const comparable=r=>JSON.stringify(r,(key,value)=>key==='synced_at'?undefined:value);
+  for (const r of records) {
+    const ym=r.month;
+    if (!buckets.has(ym)) {
+      const old=await kvGetJson(env,archiveBucketKey(fn,id,ym),[]);
+      buckets.set(ym,new Map(old.map(x=>[x.id,x])));
+    }
+    const before=buckets.get(ym).get(r.id);
+    if (fn==='orders' && before && (before.total_orders||0)>0 &&
+        !r.total_orders && !r.unpaid_orders && !r.cancelled_orders) throw Error('partial');
+    if (comparable(before)===comparable(r) && (fn!=='ads'||comparable(campaigns)===comparable(existing))) continue;
+    changes.push(r);
+    (ids[ym] ||= []).push(r.id);
+  }
+  if (!changes.length) return {note:'Tidak ada perubahan'};
+  await upsertArchiveBatch(env,fn,changes,campaigns);
+  try {
+    await mirrorScheduled(env,fn,changes,campaigns);
+    return {rows:changes.length,note:'KV + Sheets'};
+  } catch {
+    return {rows:changes.length,error:'KV tersimpan · ulang Sheets',sheet:{day,ids}};
+  }
+}
+
+async function scheduledShopee(env,time) {
+  const clock=syncClock(env);
+  const cfg=await getShopeeConfig(env);
+  if (cfg.envMode!=='live'||!cfg.partnerKey||!env.SHOPEE_SHEET_URL) return;
+  const shops=await kvGetJson(env,KV_KEYS.SHOPS,[]);
+  const active=shops.filter(s=>s.env==='live' && s.shop_id && s.access_token);
+  const claim=await clock.claim(active.map(s=>({id:String(s.shop_id),name:s.shop_name||String(s.shop_id)})),time);
+  if (!claim) return;
+  const {job,token}=claim;
+  cfg.meter={requests:0};
+  let result;
+  try {
+    result=await runScheduledJob(env,cfg,job,shops);
+  } catch (e) {
+    // Never persist upstream messages, shop credentials or customer details in logs.
+    const reason=job.sheet?'Ulang Sheets dari KV':e.message==='ads-empty'?'Iklan belum tersedia':
+      e.shopeeCode?'Shopee menolak permintaan':e.message==='partial'?'Data belum lengkap':'Sinkronisasi tertunda';
+    result={error:reason};
+  }
+  await clock.finish(token,job.key,{...result,requests:cfg.meter.requests});
 }

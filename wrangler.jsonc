@@ -7,7 +7,9 @@
     "directory": "./frontend",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": [
+      "/api/*"
+    ]
   },
   "kv_namespaces": [
     {
@@ -20,5 +22,29 @@
     "traces": {
       "enabled": true
     }
+  },
+  "triggers": {
+    "crons": [
+      "* * * * *"
+    ]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SHOPEE_CLOCK",
+        "class_name": "ShopeeClock"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "shopee-clock-v1",
+      "new_sqlite_classes": [
+        "ShopeeClock"
+      ]
+    }
+  ],
+  "vars": {
+    "SHOPEE_SHEET_URL": "https://script.google.com/macros/s/AKfycbzlpxqImeQTcqXnHhnkPr4utjkdLOzFWJaK6H4r_bqVeZjs60cos8BU13qSlV1HNsbi/exec"
   }
 }

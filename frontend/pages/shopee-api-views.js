@@ -397,8 +397,8 @@
       var ctrAll = impTot > 0 ? (clkTot / impTot) * 100 : 0;
       var cacVal = oTotal > 0 ? bTotal / oTotal : null;
       setTile(pg, 'S1', 'Biaya Iklan Shopee', rpShort(bTotal), rpFull(bTotal));
-      setTile(pg, 'S2', 'Omzet Iklan (Direct+Broad)', rpShort(oTotal), rpFull(oTotal));
-      setTile(pg, 'S3', 'CAC / ROAS Iklan', pct(cacVal), 'ROAS: ' + (roasAll ? f2(roasAll) + 'x' : '–'));
+      setTile(pg, 'S2', 'Omzet Iklan (Broad GMV)', rpShort(oTotal), rpFull(oTotal));
+      setTile(pg, 'S3', 'ACOS / ROAS Iklan', pct(cacVal), 'ROAS: ' + (bTotal > 0 ? f2(roasAll) + 'x' : '–'));
       clear(r.minis);
       [
         ['Impresi Iklan', f0(impTot)],
@@ -407,7 +407,7 @@
         ['Pesanan dari Iklan', f0(ordTot)]
       ].forEach(function (m) { r.minis.appendChild(h('div', null, h('dt', { text: m[0] }), h('dd', { text: m[1] }))); });
 
-      // Breakdown per Jenis Iklan + Top Kampanye
+      // Breakdown per Jenis Iklan + Kampanye dengan Biaya Terbesar
       var typeRows = [
         { name: 'Produk — Otomatis / GMV Max', exp: gmvMaxExp, gmv: gmvMaxGmv, color: 'var(--c-bersih)' },
         { name: 'Produk — Manual Search', exp: mSearchExp, gmv: mSearchGmv, color: 'var(--c-mp)' },
@@ -434,7 +434,7 @@
         clear(r.bkHost);
         r.bkHost.appendChild(h('div', { class: 'contrib' }, stackBlock('Komposisi Biaya & ROAS per Jenis Iklan', adParts)));
         r.bkHost.appendChild(h('div', { class: 'contrib' },
-          h('p', { class: 'contrib-title', text: 'Kampanye Produk Teratas (' + topCamps.length + ')' }),
+          h('p', { class: 'contrib-title', text: 'Biaya Kampanye Terbesar (' + topCamps.length + ')' }),
           topCamps.length
             ? h('table', { class: 'narrow' },
                 h('thead', null, h('tr', null, ['Kampanye', 'Jenis', 'Biaya', 'Omzet', 'ROAS', 'Ord'].map(function (t) { return h('th', { text: t }); }))),
@@ -454,8 +454,19 @@
         ));
       }
 
-      // Chart harian: Stacked by Ad Type + Line summary tooltip
-      var dList = items.slice().sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+      // One column per calendar day, even when multiple shops are selected.
+      var byDate = new Map();
+      items.forEach(function (row) {
+        var d = String(row.date);
+        var point = byDate.get(d) || {date:d, shop_name:row.shop_name};
+        if (byDate.has(d)) point.shop_name = 'Gabungan toko';
+        ['expense','broad_gmv','gmv_max_expense','manual_search_expense',
+         'manual_discovery_expense','manual_all_expense','shop_other_expense'].forEach(function (field) {
+          point[field] = (point[field] || 0) + Number(row[field] || 0);
+        });
+        byDate.set(d,point);
+      });
+      var dList = Array.from(byDate.values()).sort(function (a,b) {return a.date.localeCompare(b.date);});
       var aMap = {}, aByDay = {};
       dList.forEach(function (x, i) {
         x._d = i + 1;
