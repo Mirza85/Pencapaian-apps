@@ -67,7 +67,11 @@ test('no publication on missing order details or incomplete pages',async()=>{
   assert.equal((await f.obj.status()).stats.retries,1);
 });
 test('manual pause, disabling schedule and admin authorization',async()=>{
-  const f=fixture();await f.obj.manual();await f.run('00:01');assert.equal(f.calls.length,0);
+  const f=fixture();
+  const shops=JSON.parse(f.store.get('shopee:shops'));
+  shops[0].expire_at=0;
+  f.store.set('shopee:shops',JSON.stringify(shops));
+  await f.obj.manual();await f.run('00:01');assert.equal(f.calls.length,0);
   await f.obj.configure({enabled:false});await f.run('00:05');assert.equal(f.calls.length,0);
   f.context.requireSession=async()=>({role:'member'});
   const res=await f.context.worker.fetch(new Request('https://example.test/api/shopee/auto-sync'),f.env,{});
@@ -142,4 +146,13 @@ test('ratings sync preserves unique order counts, masks raw reviews and only pub
  assert.doesNotMatch(JSON.stringify([out,f.sheets]),/private|secret/);
  assert.equal(f.sheets[0].fn,'reviews');
  assert(cfg.meter.requests<=38);
+});
+
+test('only isolated reviews with a fresh token may run during order import',async()=>{
+ const f=fixture();
+ await f.obj.manual();
+ const claim=await f.obj.claim([{id:'1',name:'Test',reviewSafe:true}],Date.parse('2026-12-20T00:01:00+07:00'));
+ assert.equal(claim.job.fn,'reviews');
+ assert.equal(claim.job.reviewOnly,true);
+ assert.equal(await f.obj.manual(),true);
 });

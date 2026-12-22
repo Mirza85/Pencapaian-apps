@@ -50,11 +50,11 @@ export class ShopeeClock extends DurableObject {
   async manual() {
     const s=await this.storage.get('clock') || initial();
     s.intervals.reviews ??= 3;
-    if (s.busyUntil>Date.now()) return false;
+    if (s.busyUntil>Date.now() && !s.reviewOnly) return false;
     s.manualUntil=Date.now()+3*minute;
     // An interrupted snapshot must never overwrite a fresher manual import.
     for (const j of Object.values(s.jobs)) {
-      if (j.pending) { delete j.pending; j.due=0; }
+      if (j.fn!=='reviews' && j.pending) { delete j.pending; j.due=0; }
     }
     await this.storage.put('clock',s);
     return true;
@@ -63,7 +63,11 @@ export class ShopeeClock extends DurableObject {
   async claim(shops,now) {
     const s=await this.storage.get('clock') || initial();
     s.intervals.reviews ??= 3;
-    if (!s.enabled || s.busyUntil>now || s.manualUntil>now || s.heartbeat>=now) return null;
+    if (!s.enabled || s.busyUntil>now || s.heartbeat>=now) return null;
+    // Review snapshots neither update the shared archive index nor replace order records.
+    const manual=s.manualUntil>now;
+    const safe=new Set(shops.filter(x=>x.reviewSafe).map(x=>String(x.id)));
+    if(manual&&!safe.size)return null;
     const ids=new Set(shops.map(x=>String(x.id)));
     for (const [key,j] of Object.entries(s.jobs)) if (!ids.has(j.id)) delete s.jobs[key];
     s.heartbeat=now;
@@ -72,14 +76,14 @@ export class ShopeeClock extends DurableObject {
         for (const night of (fn==='reviews'?[false]:[false,true])) {
           const key=[shop.id,fn,Number(night)].join(':');
           const j=s.jobs[key] ||= {key,id:String(shop.id),fn,night,attempts:0,ok:0,
-            due:fn==='reviews'?now+3*minute:night?Date.parse(date(now)+'T01:00:00+07:00'):Math.floor(now/hour)*hour};
+            due:fn==='reviews'?(manual?now:now+3*minute):night?Date.parse(date(now)+'T01:00:00+07:00'):Math.floor(now/hour)*hour};
           j.name=shop.name;
           if (night && !j.ok && !j.pending && !j.attempts && !j.sheet && now-j.due>=hour)
             j.due+=24*hour;
         }
       }
     }
-    const queue=Object.values(s.jobs).filter(j=>j.due<=now)
+    const queue=Object.values(s.jobs).filter(j=>j.due<=now&&(!manual||(j.fn==='reviews'&&safe.has(j.id))))
       .sort((a,b)=>Number(!!b.sheet)-Number(!!a.sheet) || a.due-b.due || Number(a.night)-Number(b.night));
     const j=queue[0];
     if (!j) {
@@ -90,11 +94,12 @@ export class ShopeeClock extends DurableObject {
       return null;
     }
     const token=crypto.randomUUID();
+    s.reviewOnly=j.fn==='reviews'&&safe.has(j.id);
     s.token=token;
     s.busyUntil=now+12*minute;
     j.day=j.pending?.day || j.sheet?.day || date(now-(j.night?24*hour:0));
     await this.storage.put('clock',s);
-    return {token,job:j};
+    return {token,job:{...j,reviewOnly:s.reviewOnly}};
   }
 
   async finish(token,key,result) {
@@ -103,6 +108,7 @@ export class ShopeeClock extends DurableObject {
     const j=s.jobs[key], now=Date.now();
     s.busyUntil=0;
     delete s.token;
+    delete s.reviewOnly;
     if (s.stats.date!==date(now)) s.stats={date:date(now),requests:0,rows:0,retries:0};
     s.stats.requests+=result.requests||0;
     s.stats.rows+=result.rows||0;

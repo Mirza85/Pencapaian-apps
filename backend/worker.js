@@ -3194,7 +3194,7 @@ async function readRatings(env,filter='all'){
   }));
 }
 async function syncRatings(env,cfg,raw,shops,job){
-  const shop=await ensureValidShopToken(env,cfg,raw,shops);
+  const shop=job.reviewOnly?raw:await ensureValidShopToken(env,cfg,raw,shops);
   const key=reviewKey(job.id),now=Math.floor(Date.now()/1000);
   const date=n=>wibDateFromSec(now-n*86400),start=date(89);
   const state=JSON.parse(await env.ZYMUNO_KV.get(key)||'{"reviews":[],"orders":{}}');
@@ -3222,12 +3222,17 @@ async function syncRatings(env,cfg,raw,shops,job){
   }
   state.reviews=[...map.values()];
   const since=limited?(oldest||date(0)):start;
+  const coveredSince=limited&&state.since&&state.last>=Date.parse(since+'T00:00:00+07:00')/1000+86400
+    ?(state.since<start?start:state.since):since;
+  state.since=coveredSince;
+  state.last=now;
   // Keep raw keys private. The public API only serves the separate rollup.
   // Backfill once, then revisit pending orders at increasing intervals.
   const orders=state.orders;
   for(const d of Object.keys(orders))if(d<start)delete orders[d];
   const ages=[0,7,14,21,30,...Array.from({length:89},(_,i)=>i+1)];
-  const dates=[...new Set(ages)].filter(n=>date(n)>=since);
+  const dates=[...new Set(ages)].filter(n=>date(n)>=coveredSince);
+  dates.sort((a,b)=>Number(!!orders[date(a)])-Number(!!orders[date(b)]));
   let incomplete=false;
   for(const n of dates){
     if(cfg.meter.requests>=27)break;
@@ -3254,10 +3259,10 @@ async function syncRatings(env,cfg,raw,shops,job){
     }catch{incomplete=true;break;}
   }
   const rows=ratingSummary(state.reviews,orders,start,date(0));
-  const result={rows,at:now,limited,since,skipped,incomplete,unlinked:state.reviews.filter(r=>!r.sn).length};
+  const result={rows,at:now,limited,since:coveredSince,skipped,incomplete,unlinked:state.reviews.filter(r=>!r.sn).length};
   const records=rows.map(r=>({id:job.id+'|'+r.date,shop_id:job.id,shop_name:job.name,date:r.date,
     closing:r.closing,completed:r.completed,rated:r.rated,rated_completed:r.ratedDone,
-    unanswered:r.unanswered,issues:JSON.stringify(r.issues),coverage:since,limited:limited||skipped||incomplete||result.unlinked?'partial':'',
+    unanswered:r.unanswered,issues:JSON.stringify(r.issues),coverage:coveredSince,limited:limited||skipped||incomplete||result.unlinked?'partial':'',
     ...Object.fromEntries(r.stars.flatMap((v,i)=>[['b'+(i+1),v],['order_b'+(i+1),r.bands?.[i]]]))}));
   const changed=records.filter(r=>state.sent?.[r.date]!==JSON.stringify(r));
 
@@ -3334,7 +3339,7 @@ async function scheduledShopee(env,time) {
   if (cfg.envMode!=='live'||!cfg.partnerKey||!env.SHOPEE_SHEET_URL) return;
   const shops=await kvGetJson(env,KV_KEYS.SHOPS,[]);
   const active=shops.filter(s=>s.env==='live' && s.shop_id && s.access_token);
-  const claim=await clock.claim(active.map(s=>({id:String(s.shop_id),name:s.shop_name||String(s.shop_id)})),time);
+  const claim=await clock.claim(active.map(s=>({id:String(s.shop_id),name:s.shop_name||String(s.shop_id),reviewSafe:s.expire_at>time/1000+900})),time);
   if (!claim) return;
   const {job,token}=claim;
   cfg.meter={requests:0};
@@ -3346,7 +3351,7 @@ async function scheduledShopee(env,time) {
     // Never persist upstream messages, shop credentials or customer details in logs.
     const reason=job.sheet?'Ulang Sheets dari KV':e.message==='ads-empty'?'Iklan belum tersedia':
       e.shopeeCode?'Shopee menolak permintaan':e.message==='partial'?'Data belum lengkap':'Sinkronisasi tertunda';
-    result={error:reason};
+    result={error:job.fn==='reviews'&&cfg.meter.code?'Penilaian · '+cfg.meter.api+' · '+cfg.meter.code:job.fn==='reviews'&&e.message==='review-format'?'Format ulasan belum dikenali':reason};
   }
   await clock.finish(token,job.key,{...result,requests:cfg.meter.requests});
   const status=await clock.status();
