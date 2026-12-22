@@ -61,7 +61,7 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
       if(url.pathname==='/api/shopee/reviews'&&role==='admin'){
         const date=new Date(Date.now()+7*3600000).toISOString().slice(0,10);
         return r.fulfill({json:{ok:true,shops:[{shop_id:'1',shop_name:'Contoh',sheet:false,at:Date.now()/1000,rows:[
-          {date,stars:[2,1,0,1,6],issues:{Kemasan:1},unanswered:2,closing:20,rated:8,completed:16,ratedDone:8,bands:[2,1,0,1,4]}
+          {date,stars:[2,1,0,1,6],issues:{Kemasan:1},unanswered:2,apiClosing:40,closing:20,rated:8,completed:16,ratedDone:8,bands:[2,1,0,1,4]}
         ]}]}});
       }
       if(url.pathname==='/api/shopee/auto-sync')return r.fulfill({json:{ok:true,enabled:true,live:true,shops:3,sheets:true,heartbeat:Date.now(),intervals:{orders:1,ads:1,returns:3},jobs:[],history:[]}});
@@ -166,10 +166,12 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
       assert.equal(await p.evaluate(()=>document.body.scrollWidth),375);
       assert.equal(await p.locator('.spm-kpi strong').nth(2).innerText(),'40%');
       assert.equal(await p.locator('.spm-kpi strong').nth(3).innerText(),'50%');
+      const daily=p.locator('.spm-card').filter({hasText:'Tren harian'});
+      assert.deepEqual(await daily.locator('tbody td').allTextContents().then(a=>a.slice(1)),['10','40','25%','1 / 1']);
       await p.getByText('âœ¦ Analisis penilaian',{exact:true}).click();
       assert.equal(await p.locator('[aria-label="Sumber analisis"]').inputValue(),'reviews');
       await p.getByRole('button',{name:'Siapkan pertanyaan',exact:true}).click();
-      assert.match(await p.locator('#ai-desk textarea[readonly]').inputValue(),/Kemasan/);
+      assert.match(await p.locator('#ai-desk textarea[readonly]').inputValue(),/apiClosing":40/);
     }else{
       await p.getByText(/Belum ada toko live/).waitFor();
     }

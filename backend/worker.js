@@ -3222,7 +3222,21 @@ async function readRatings(env,filter='all'){
   return Promise.all(shops.map(async s=>{
     const id=String(s.shop_id);
     const summary=await kvGetJson(env,reviewKey(id)+':summary',null);
-    return {shop_id:id,shop_name:s.shop_name||id,rows:[],...summary};
+    // Use the same daily totals as Data Pesanan. Rating cohorts refresh independently.
+    const rows=summary?.rows||[];
+    const daily=new Map();
+    for(const month of new Set(rows.map(r=>r.date.slice(0,7)))){
+      const archive=await kvGetJson(env,archiveBucketKey('orders',id,month),[]);
+      for(const order of archive){
+        const valid=n=>n!=null&&String(n).trim()!==''&&Number.isSafeInteger(+n)&&+n>=0;
+        const count=valid(order.seller_orders)&&valid(order.fbs_orders)
+          ? Number(order.seller_orders)+Number(order.fbs_orders)
+          : valid(order.total_orders)?Number(order.total_orders):null;
+        daily.set(order.date,count);
+      }
+    }
+    return {shop_id:id,shop_name:s.shop_name||id,...summary,
+      rows:rows.map(row=>({...row,apiClosing:daily.get(row.date)??null}))};
   }));
 }
 async function syncRatings(env,cfg,raw,shops,job){
