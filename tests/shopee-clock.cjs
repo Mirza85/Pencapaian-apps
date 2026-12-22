@@ -28,6 +28,7 @@ function fixture() {
     if(path.endsWith('get_all_cpc_ads_daily_performance'))return {response:[{date:params.end_date,expense:100,broad_gmv:300}]};
     if(path.endsWith('get_product_level_campaign_id_list'))return {response:{campaign_list:[]}};
     if(path.endsWith('get_return_list'))return {response:{return:[]}};
+    if(path.endsWith('get_comment'))return {response:{item_comment_list:[],more:false}};
     throw Error('unexpected endpoint');
   };
   const run=async t=>{now=Date.parse('2026-12-20T'+t+':00+07:00');await context.worker.scheduled({scheduledTime:now},env);};
@@ -36,18 +37,18 @@ function fixture() {
 test('hourly orders/ads, 3-hour returns, WIB reconciliation, unchanged data and exclusions',async()=>{
   const f=fixture();
   for(const time of ['00:00','00:01','00:02','00:03'])await f.run(time);
-  assert.equal(f.sheets.length,2);
+  assert.equal(f.sheets.filter(x=>x.fn!=='reviews').length,2);
   assert.equal(f.sheets[0].records[0].total_omzet,150);
-  assert.equal((await f.obj.status()).jobs.length,6);
+  assert.equal((await f.obj.status()).jobs.length,7);
   await f.run('00:59');
-  assert.equal((await f.obj.status()).history.length,3);
+  assert.equal((await f.obj.status()).history.length,4);
   for(const time of ['01:00','01:01','01:02','01:03','01:04','01:05'])await f.run(time);
   const s=await f.obj.status();
   assert.equal(s.history.filter(x=>x.night).length,3);
   assert.equal(s.history.filter(x=>x.status==='Tidak ada perubahan' && !x.night).length,3);
   assert.equal(f.calls.filter(x=>x.endsWith('get_order_detail')).length,2);
   assert(f.sheets.some(x=>x.records[0].date==='2026-12-19'));
-  assert(!f.calls.some(x=>/livestream|video|\/product\//.test(x)));
+  assert(!f.calls.some(x=>/livestream|video|stock|sku/.test(x)));
   assert.equal(s.history.filter(x=>x.fn==='returns'&&!x.night).length,1);
   await f.run('03:00');await f.run('03:01');await f.run('03:02');
   assert.equal((await f.obj.status()).history.filter(x=>x.fn==='returns'&&!x.night).length,2);
@@ -104,7 +105,7 @@ test('delivery cursor survives Sheets retry and does not repeat the refund query
       refunds++;
       return {response:{return:[{return_sn:'r2',status:'REFUND_PAID',refund_amount:200}]}};
     }
-    if(path.endsWith('get_order_list')){
+    if(path.endsWith('get_order_list')&&params.time_range_field!=='create_time'){
       scans.push(params);
       return {response:{order_list:[{order_sn:'x',order_status:'SHIPPED'}],more:scans.length<16,next_cursor:String(scans.length)}};
     }
@@ -114,8 +115,31 @@ test('delivery cursor survives Sheets retry and does not repeat the refund query
   f.context.brokenSheet=false;await f.run('00:06');
   assert.equal(scans.length,15);
   await f.run('00:07');
+  await f.run('00:08');
   assert.equal(refunds,1);
   assert.equal(scans[15].cursor,'15');
   assert.equal(scans[15].time_to,scans[0].time_to);
   assert.equal((await f.obj.status()).history[0].status,'Tidak ada perubahan');
+});
+
+test('ratings sync preserves unique order counts, masks raw reviews and only publishes daily counts',async()=>{
+ const f=fixture(),orig=f.context.shopeeShopCall;
+ const r={order_sn:'private',create_time:Date.parse('2026-12-20T00:00:00+07:00')/1000,comment:'bocor secret',rating_star:1,comment_id:'1'};
+ f.context.shopeeShopCall=async(cfg,shop,path,m,p)=>{
+   cfg.meter.requests++;
+   if(path.endsWith('get_comment'))return {response:{item_comment_list:[r,r,{...r,comment_id:'2',rating_star:5}],more:false}};
+   if(path.endsWith('get_order_list'))return {response:{order_list:p.time_from===r.create_time?[{order_sn:'private',order_status:'COMPLETED'},{order_sn:'omit',order_status:'CANCELLED'}]:[]}};
+   throw Error('unexpected');
+ };
+ const cfg={meter:{requests:0}};
+ const shops=JSON.parse(f.store.get('shopee:shops'));
+ await f.context.syncRatings(f.env,cfg,shops[0],shops,{id:'1',name:'Demo'});
+ const out=await f.context.readRatings(f.env);
+ const a=out[0].rows[0];
+ assert.equal(a.closing,1);assert.equal(a.rated,1);assert.equal(a.ratedDone,1);
+ assert.equal(a.bands[0],1);assert.equal(a.stars[4],1);assert.equal(a.unanswered,1);
+ assert.equal(a.issues.Kemasan,2);
+ assert.doesNotMatch(JSON.stringify([out,f.sheets]),/private|secret/);
+ assert.equal(f.sheets[0].fn,'reviews');
+ assert(cfg.meter.requests<=38);
 });

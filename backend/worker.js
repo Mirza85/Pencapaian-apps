@@ -343,9 +343,9 @@ async function shopeeShopCall(cfg, shop, path, method, params = {}, bodyObj = nu
   const text = await resp.text();
   let json;
   try {
-    json = JSON.parse(text);
+    json = JSON.parse(path.endsWith('/get_comment')?text.replace(/("comment_id"\s*:\s*)(\d{16,})(?=\s*[,}])/g,'$1"$2"'):text);
   } catch {
-    throw new Error(`Shopee API (${resp.status}) tidak mengembalikan JSON: ${text.slice(0, 180)}`);
+    throw new Error('Shopee API tidak mengembalikan JSON.');
   }
   if (json.error && json.error !== '') {
     if (cfg.meter) {
@@ -1021,6 +1021,10 @@ async function handleApi(request, url, env) {
     return jsonRes({ ok: false, error: 'Silakan login terlebih dahulu.' }, 401);
   }
 
+  if(path==='/api/shopee/reviews'&&request.method==='GET'){
+    if(session.role==='reviewer')return jsonRes({ok:false,error:'Akses terbatas.'},403);
+    return jsonRes({ok:true,shops:await readRatings(env,url.searchParams.get('shop_id')||'all')});
+  }
   if (path === '/api/shopee/auto-sync') {
     if (session.role !== 'admin') return jsonRes({ok:false,error:'Khusus admin.'},403);
     if (!env.SHOPEE_CLOCK) return jsonRes({ok:false,error:'Koordinator belum terpasang.'},503);
@@ -3138,10 +3142,146 @@ async function retryMirror(env,job) {
   return {note:'Sheets diperbarui dari KV',pending:job.sheet.pending};
 }
 
+// Ratings stay separate from the official revenue archive. Only daily counts leave KV.
+const reviewKey=id=>'shopee:ratings:v1:'+id;
+function classifyReview(r){
+  const t=String(r.comment||'').toLowerCase();
+  const issue=[['Kemasan',/bocor|pecah|penyok|segel rusak|kemasan rusak/],
+    ['Pengiriman',/terlambat|lama sampai|telat|belum sampai/],
+    ['Pesanan',/tidak sesuai|salah kirim|kurang satu|barang kurang/],
+    ['Layanan',/tidak dibalas|admin lambat|tidak ramah/]].find(([,re])=>re.test(t));
+  return issue?.[0]||'';
+}
+function ratingSummary(reviews,orders,start,end){
+  const byDay={},byOrder=new Map();
+  const day=d=>byDay[d]||=( {date:d,stars:[0,0,0,0,0],issues:{},unanswered:0,flagged:0} );
+  for(const r of reviews){
+    if(r.date<start||r.date>end) continue;
+    const row=day(r.date);
+    row.stars[r.star-1]++;
+    if(!r.replied&&r.star<=3) row.unanswered++;
+    if(r.issue){
+      row.issues[r.issue]=(row.issues[r.issue]||0)+1;
+      if(r.star>=4) row.flagged++;
+    }
+    if(!r.sn)continue;
+    // One order can have several product ratings. Lowest star wins for risk triage.
+    const prev=byOrder.get(r.sn);
+    byOrder.set(r.sn,{star:Math.min(prev?.star||5,r.star),date:prev&&prev.date<r.date?prev.date:r.date});
+  }
+  for(const [d,snapshot] of Object.entries(orders)){
+    if(d<start||d>end)continue;
+    const row=day(d);
+    Object.assign(row,{closing:0,completed:0,rated:0,ratedDone:0,bands:[0,0,0,0,0],checked:snapshot.at});
+    for(const [sn,done] of snapshot.items){
+      row.closing++;
+      if(done)row.completed++;
+      const review=byOrder.get(sn);
+      if(!review||review.date<d)continue;
+      row.bands[review.star-1]++;
+      row.rated++;
+      if(done)row.ratedDone++;
+    }
+  }
+  return Object.values(byDay).sort((a,b)=>b.date.localeCompare(a.date));
+}
+async function readRatings(env,filter='all'){
+  const shops=(await kvGetJson(env,KV_KEYS.SHOPS,[])).filter(s=>s.env==='live'&&(filter==='all'||String(s.shop_id)===filter));
+  return Promise.all(shops.map(async s=>{
+    const id=String(s.shop_id);
+    const summary=await kvGetJson(env,reviewKey(id)+':summary',null);
+    return {shop_id:id,shop_name:s.shop_name||id,rows:[],...summary};
+  }));
+}
+async function syncRatings(env,cfg,raw,shops,job){
+  const shop=await ensureValidShopToken(env,cfg,raw,shops);
+  const key=reviewKey(job.id),now=Math.floor(Date.now()/1000);
+  const date=n=>wibDateFromSec(now-n*86400),start=date(89);
+  const state=JSON.parse(await env.ZYMUNO_KV.get(key)||'{"reviews":[],"orders":{}}');
+  const map=new Map(state.reviews.filter(r=>r.date>=start).map(r=>[r.id,r]));
+  let cursor='',limited=false,oldest='',skipped=0;
+  for(let i=0;i<10;i++){
+    const {response:p}=await shopeeShopCall(cfg,shop,'/api/v2/product/get_comment','GET',{page_size:100,cursor});
+    const list=p?.item_comment_list??p?.comment_list;
+    if(!Array.isArray(list))throw Error('review-format');
+    for(const item of list){
+      const star=Number(item.rating_star),t=Number(item.create_time);
+      if(!item.comment_id||!Number.isInteger(star)||star<1||star>5||!(t>0&&t<=now+300)){skipped++;continue;}
+      const d=wibDateFromSec(t);
+      if(!oldest||d<oldest)oldest=d;
+      if(d<start)continue;
+      const id=String(item.comment_id);
+      map.set(id,{id,date:d,sn:String(item.order_sn||''),star,issue:classifyReview(item),
+        replied:!!(item.comment_reply?.reply||item.reply?.reply)});
+    }
+    if(oldest&&oldest<start)break;
+    if(!p.more){limited=i===9&&list.length===100;break;}
+    if(!p.next_cursor||p.next_cursor===cursor){limited=true;break;}
+    cursor=p.next_cursor;
+    limited=i===9;
+  }
+  state.reviews=[...map.values()];
+  const since=limited?(oldest||date(0)):start;
+  // Keep raw keys private. The public API only serves the separate rollup.
+  // Backfill once, then revisit pending orders at increasing intervals.
+  const orders=state.orders;
+  for(const d of Object.keys(orders))if(d<start)delete orders[d];
+  const ages=[0,7,14,21,30,...Array.from({length:89},(_,i)=>i+1)];
+  const dates=[...new Set(ages)].filter(n=>date(n)>=since);
+  let incomplete=false;
+  for(const n of dates){
+    if(cfg.meter.requests>=27)break;
+    const d=date(n),prior=orders[d];
+    if(prior&&n>0&&prior.at>=now-(n<=14?23: n<=30?71: 335)*3600&&wibDateFromSec(prior.at)>d)continue;
+    const from=Date.parse(d+'T00:00:00+07:00')/1000;
+    const items=new Map();
+    let next='';
+    try{
+      do{
+        const {response:p}=await shopeeShopCall(cfg,shop,'/api/v2/order/get_order_list','GET',{
+          time_range_field:'create_time',time_from:from,time_to:Math.min(now,from+86399),
+          page_size:100,cursor:next,response_optional_fields:'order_status'});
+        if(!Array.isArray(p?.order_list)||p.more&&(!p.next_cursor||next===p.next_cursor))throw Error('partial');
+        for(const o of p.order_list){
+          if(!o.order_sn||!o.order_status)throw Error('partial');
+          if(!['UNPAID','CANCELLED','IN_CANCEL'].includes(o.order_status))
+            items.set(String(o.order_sn),Number(o.order_status==='COMPLETED'));
+        }
+        next=p.more?p.next_cursor:'';
+        if(next&&cfg.meter.requests>=38)throw Error('partial');
+      }while(next);
+      orders[d]={at:now,items:[...items]};
+    }catch{incomplete=true;break;}
+  }
+  const rows=ratingSummary(state.reviews,orders,start,date(0));
+  const result={rows,at:now,limited,since,skipped,incomplete,unlinked:state.reviews.filter(r=>!r.sn).length};
+  const records=rows.map(r=>({id:job.id+'|'+r.date,shop_id:job.id,shop_name:job.name,date:r.date,
+    closing:r.closing,completed:r.completed,rated:r.rated,rated_completed:r.ratedDone,
+    unanswered:r.unanswered,issues:JSON.stringify(r.issues),coverage:since,limited:limited||skipped||incomplete||result.unlinked?'partial':'',
+    ...Object.fromEntries(r.stars.flatMap((v,i)=>[['b'+(i+1),v],['order_b'+(i+1),r.bands?.[i]]]))}));
+  const changed=records.filter(r=>state.sent?.[r.date]!==JSON.stringify(r));
+
+  result.sheet=!changed.length;
+  if(changed.length&&env.SHOPEE_SHEET_URL){
+    try{
+      await mirrorScheduled(env,'reviews',changed,[]);
+      result.sheet=true;
+    }catch{result.sheet=false;}
+  }
+
+  if(result.sheet&&changed.length){
+    state.sent=Object.fromEntries(records.map(r=>[r.date,JSON.stringify(r)]));
+  }
+  await env.ZYMUNO_KV.put(key,JSON.stringify(state));
+  await env.ZYMUNO_KV.put(key+':summary',JSON.stringify(result));
+  return {rows:state.reviews.length,note:!result.sheet?'Penilaian di KV · SPS tertunda':incomplete?'Closing belum lengkap':'Penilaian tersimpan'};
+}
+
 async function runScheduledJob(env,cfg,job,shops) {
   if (job.sheet) return retryMirror(env,job);
   const shop=shops.find(x=>String(x.shop_id)===job.id);
   const {id,day,fn}=job;
+  if(shop&&fn==='reviews')return syncRatings(env,cfg,shop,shops,job);
   if (!shop || !['orders','ads','returns'].includes(fn)) throw Error('invalid-job');
   const month=day.slice(0,7);
   const existing=fn==='ads'?await kvGetJson(env,archiveCampaignKey(id,month),[]):[];

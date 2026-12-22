@@ -1782,6 +1782,11 @@ function saveTinjauanProduk_(body) {
 /* ------------------------------------------------------------------ */
 
 const SHOPEE_ARCHIVE_SCHEMAS = {
+  reviews: {
+    sheetConfig:'SHEET_SHOPEE_REVIEWS', defaultName:'Shopee API Penilaian',
+    headers:['id','shop_id','shop_name','date','month','b1','b2','b3','b4','b5','unanswered','closing','completed',
+      'rated','rated_completed','order_b1','order_b2','order_b3','order_b4','order_b5','issues','coverage','limited','synced_at']
+  },
   returns: {
     sheetConfig: 'SHEET_SHOPEE_RETURN',
     defaultName: 'Shopee API Return',

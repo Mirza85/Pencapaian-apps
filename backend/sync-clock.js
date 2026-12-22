@@ -5,10 +5,10 @@ import { DurableObject } from 'cloudflare:workers';
 const minute = 60000;
 const hour = 60 * minute;
 const wib = 7 * hour;
-const kinds = ['orders', 'ads', 'returns'];
+const kinds = ['orders', 'ads', 'returns', 'reviews'];
 const date = t => new Date(t + wib).toISOString().slice(0, 10);
 const initial = () => ({
-  enabled: true, intervals: { orders: 1, ads: 1, returns: 3 },
+  enabled: true, intervals: { orders: 1, ads: 1, returns: 3, reviews: 3 },
   jobs: {}, history: [], manualUntil: 0, stats: {}, heartbeat: 0
 });
 
@@ -20,6 +20,7 @@ export class ShopeeClock extends DurableObject {
 
   async status() {
     const s = await this.storage.get('clock') || initial();
+    s.intervals.reviews ??= 3;
     return { enabled:s.enabled, intervals:s.intervals, history:s.history, heartbeat:s.heartbeat,
       stats:s.stats, manualUntil:s.manualUntil, busyUntil:s.busyUntil || 0,
       jobs:Object.values(s.jobs).map(({id,name,fn,night,ok,attempts,due,sheet,failed}) =>
@@ -28,6 +29,7 @@ export class ShopeeClock extends DurableObject {
 
   async configure(input) {
     const s = await this.storage.get('clock') || initial();
+    s.intervals.reviews ??= 3;
     if (typeof input.enabled === 'boolean') s.enabled=input.enabled;
     for (const fn of kinds) {
       const interval=Number(input.intervals?.[fn]);
@@ -47,6 +49,7 @@ export class ShopeeClock extends DurableObject {
 
   async manual() {
     const s=await this.storage.get('clock') || initial();
+    s.intervals.reviews ??= 3;
     if (s.busyUntil>Date.now()) return false;
     s.manualUntil=Date.now()+3*minute;
     // An interrupted snapshot must never overwrite a fresher manual import.
@@ -59,16 +62,17 @@ export class ShopeeClock extends DurableObject {
 
   async claim(shops,now) {
     const s=await this.storage.get('clock') || initial();
+    s.intervals.reviews ??= 3;
     if (!s.enabled || s.busyUntil>now || s.manualUntil>now || s.heartbeat>=now) return null;
     const ids=new Set(shops.map(x=>String(x.id)));
     for (const [key,j] of Object.entries(s.jobs)) if (!ids.has(j.id)) delete s.jobs[key];
     s.heartbeat=now;
     for (const shop of shops) {
       for (const fn of kinds) {
-        for (const night of [false,true]) {
+        for (const night of (fn==='reviews'?[false]:[false,true])) {
           const key=[shop.id,fn,Number(night)].join(':');
           const j=s.jobs[key] ||= {key,id:String(shop.id),fn,night,attempts:0,ok:0,
-            due:night?Date.parse(date(now)+'T01:00:00+07:00'):Math.floor(now/hour)*hour};
+            due:fn==='reviews'?now+3*minute:night?Date.parse(date(now)+'T01:00:00+07:00'):Math.floor(now/hour)*hour};
           j.name=shop.name;
           if (night && !j.ok && !j.pending && !j.attempts && !j.sheet && now-j.due>=hour)
             j.due+=24*hour;
