@@ -371,6 +371,7 @@ ATURAN ANALISIS & FORMAT JAWABAN:
         'Tinjauan Produk · Cek pengunjung, halaman dilihat dan keranjang dari unggahan ADV. Pilih toko yang datanya tersedia.',
         'Full Funnel · Bandingkan biaya Akuisisi, trafik ADV, Marketplace dan CRM. Coba 60–90 hari untuk melihat jeda perubahan. Korelasi tidak membuktikan sebab-akibat.',
         'API Shopee · Telusuri pesanan dan iklan per toko. Batas 31 hari juga berlaku jika API ditambahkan ke Full Funnel. Jangan tambahkan GMV iklan ke omzet resmi.'),
+      topic('Bagaimana mengevaluasi ulasan?', 'Pilih Penilaian Shopee, toko dan periode. Klik Gunakan contoh pertanyaan untuk meminta prioritas CS. Bandingkan pesanan berusia 21 hari atau lebih. Indikasi keluhan memakai kata kunci, bukan kesimpulan penyebab.'),
       topic('Bagaimana mencatat dan mengevaluasi promo?',
         'Tutup AI Center dan buka Aktivitas Marketing. Isi jenis, divisi, tanggal WIB, toko, varian, tujuan dan kondisi sebelum serta sesudah. Simpan dan cek status sinkronisasi.',
         'Contoh untuk Promo Xtra yang dimatikan 14 Desember. Isi kondisi sebelum “Aktif” dan sesudah “Nonaktif”. Catat tujuan perubahan yang sebenarnya.',
@@ -393,7 +394,7 @@ ATURAN ANALISIS & FORMAT JAWABAN:
   };
   const aiFab=$('#ai-fab');
   if(aiFab)aiFab.onclick=()=>{Z.openAI('chat');};
-  Z.openAI=async function(tab,shop='all',month='',range){
+  Z.openAI=async function(tab,shop='all',month='',range,sourceMode='full'){
     const hy=window.ZymunoHybrid,token=hy.getSession()?.token;
     if(!token||hy.isReviewerRole())return;
     const id=++generation;
@@ -410,7 +411,8 @@ ATURAN ANALISIS & FORMAT JAWABAN:
     const include=h('input',{type:'checkbox'});
     const store=h('select');
     const picker=(title,options)=>h('select',{'aria-label':title},options.map(([value,text])=>h('option',{value,text})));
-    const mode=picker('Sumber analisis',[['full','Full Funnel'],['entry','Data Entry'],['traffic','Tinjauan Produk'],['api','API Shopee']]);
+    const mode=picker('Sumber analisis',[['full','Full Funnel'],['entry','Data Entry'],['traffic','Tinjauan Produk'],['api','API Shopee'],['reviews','Penilaian Shopee']]);
+    if(sourceMode==='reviews'){mode.value='reviews';question.value=Z.reviewQuestion;}
     const variant=picker('Varian',[['total','Semua varian'],...Object.entries(Z.VAR_NAME)]);
     const trafficShop=picker('Toko ADV',[['all','Semua toko dengan data']]);
     let data,analysis;
@@ -504,13 +506,14 @@ ATURAN ANALISIS & FORMAT JAWABAN:
         variantBox.hidden=v!=='entry';
         trafficBox.hidden=!['traffic','full'].includes(v);
         apiBox.hidden=v!=='full';
-        shopBox.hidden=v!=='api'&&!(v==='full'&&include.checked);
-        periods.slice(1).forEach(b=>b.hidden=!shopBox.hidden);
+        shopBox.hidden=v!=='reviews'&&v!=='api'&&!(v==='full'&&include.checked);
+        periods.slice(1).forEach(b=>b.hidden=!shopBox.hidden&&v!=='reviews');
         hint.textContent={
           full:'KPI Data Entry seluruh brand dan trafik ADV. Korelasi H+0 sampai H+14 untuk tanggal yang cocok. API opsional sebagai pembanding.',
           entry:'KPI manajemen sesuai basis '+Z.state.basis+'. Marketplace selalu mencakup semua varian.',
           traffic:'Pengunjung, halaman dilihat, klik pencarian, keranjang dan pembeli per toko.',
-          api:'Pesanan, iklan, kampanye dan retur dari KV Shopee.'}[v]+(shopBox.hidden?' Maksimal 90 hari.':' Maksimal 31 hari.');
+          reviews:'Bintang produk dan partisipasi per tanggal closing. Tanpa teks ulasan atau identitas pembeli.',
+          api:'Pesanan, iklan, kampanye dan retur dari KV Shopee.'}[v]+(shopBox.hidden||v==='reviews'?' Maksimal 90 hari.':' Maksimal 31 hari.');
       }
       mode.onchange=include.onchange=layout;
       layout();
@@ -520,6 +523,7 @@ ATURAN ANALISIS & FORMAT JAWABAN:
           full:'Bagaimana hubungan biaya iklan Akuisisi dengan trafik ADV pada H+0 hingga H+14? Bandingkan juga tren closing MP dan CRM, serta jelaskan keterbatasannya.',
           entry:'Apa penyebab perubahan omzet tiap divisi? Bandingkan biaya, closing dan nilai transaksi.',
           traffic:'Bagaimana perubahan pengunjung, halaman per pengunjung dan konversi keranjang per toko?',
+          reviews:Z.reviewQuestion,
           api:'Toko mana yang perlu dievaluasi dari sisi omzet dan efisiensi iklan Shopee?'
         }[mode.value];
         question.focus();
@@ -529,7 +533,7 @@ ATURAN ANALISIS & FORMAT JAWABAN:
         reset();
         if(!question.value.trim())return message('Tulis pertanyaan terlebih dahulu.');
         if(!from.value||!to.value||from.value>to.value||to.value>today)return message('Periksa rentang tanggal.');
-        const useApi=!shopBox.hidden;
+        const useApi=!shopBox.hidden&&mode.value!=='reviews';
         if(useApi&&Date.parse(to.value)-Date.parse(from.value)>30*86400000)return message('API Shopee maksimal 31 hari. Perpendek periode atau nonaktifkan API tambahan.');
         const prompt=['Analisis Zymuno berdasarkan sumber yang dipilih: '+mode.selectedOptions[0].textContent+'.',
           'Periode WIB: '+from.value+' sampai '+to.value,question.value.trim(),
@@ -537,7 +541,11 @@ ATURAN ANALISIS & FORMAT JAWABAN:
         [...inputs,prepare].forEach(x=>x.disabled=true);
         try{
           let local;
-          if(mode.value!=='api'){
+          if(mode.value==='reviews'){
+            if(Date.parse(to.value)-Date.parse(from.value)>89*86400000)throw Error('Penilaian maksimal 90 hari.');
+            const archive=await hy.shopeeReviews();
+            prompt.push(JSON.stringify(Z.reviewBrief(archive.shops,store.value,from.value,to.value)));
+          }else if(mode.value!=='api'){
             local=Z.funnelBrief({mode:mode.value,start:from.value,end:to.value,today,
               variant:mode.value==='entry'?variant.value:'total',shop:trafficShop.value,activities:data.activities});
             prompt.push(JSON.stringify(local.report));

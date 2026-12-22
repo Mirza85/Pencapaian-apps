@@ -21,6 +21,7 @@
         var r = pg.r;
         r.fnSel = h('select', { class: 'sel', 'aria-label': 'Fungsi API Shopee' },
           h('option', { value: 'performance', text: 'Ringkasan Performa' }),
+          h('option', { value: 'reviews', text: 'Penilaian' }),
           h('option', { value: 'returns', text: 'Data Return & Refund' }),
           h('option', { value: 'orders', text: 'Data Pesanan (Gudang vs FBS)' }),
           h('option', { value: 'ads', text: 'Data Iklan' }),
@@ -527,7 +528,7 @@
       reqFn = state.fn;
       r.fnSel.value = reqFn;
       r.retSeg.hidden = reqFn !== 'returns';
-      var isReport = reqFn === 'performance';
+      var isReport = reqFn === 'performance' || reqFn === 'reviews';
       var showDataCtl = !['connect','auto'].includes(reqFn) && !isReport;
       r.performance.hidden = !isReport;
       r.shopSel.hidden = ['connect','auto'].includes(reqFn);
@@ -553,6 +554,29 @@
           setStatus(pg,err,text);
           r.stamp.textContent='Status '+new Date().toLocaleTimeString('id-ID');
         });
+        return;
+      }
+      if(reqFn==='reviews'){
+        pg.redraws=[];
+        report.clear();
+        r.ai.hidden=true;
+        [r.mediaPanel,r.cfgWrap,r.eqBox,r.minis,r.chPanel,r.tbPanel,r.bkPanel].forEach(box=>box.hidden=true);
+        setBanner('',false);
+        clear(r.performance);
+        r.sub.textContent='Penilaian produk per toko · Tanggal WIB';
+        r.modeBadge.textContent=state.demo?'Demo':'Arsip';
+        r.modeBadge.className='sp-badge '+(state.demo?'demo':'live');
+        r.stamp.textContent='';
+        r.shopSel.disabled=true;
+        setStatus(pg,false,'Membaca penilaian…');
+        (state.demo?Promise.resolve({shops:Z.reviewDemo()}):hy.shopeeReviews()).then(({shops})=>{
+          if(mySeq!==state.seq)return;
+          if(!shops.some(s=>s.shop_id===state.shopId))state.shopId='all';
+          populateShops(shops);
+          Z.showReviews(r.performance,shops,state.shopId,state.demo);
+          setStatus(pg,false,state.demo?'Simulasi untuk pratinjau.':'Sumber: arsip KV · Muat ulang tidak memanggil Shopee.');
+        }).catch(()=>{if(mySeq===state.seq)setStatus(pg,true,'Arsip penilaian gagal dibaca. Coba muat ulang.');})
+        .finally(()=>{if(mySeq===state.seq){state.loading=false;r.shopSel.disabled=false;}});
         return;
       }
       if (isReport) {
@@ -630,7 +654,7 @@
 
     pg.draw = function () { pg.redraws.forEach(function (fn) { fn(); }); };
     pg.render = function () {
-      if (state.fn === 'auto') { if (!state.loading) loadShopee(false); return; }
+      if (['auto','reviews'].includes(state.fn)) { if (!state.loading) loadShopee(false); return; }
       if (state.fn === 'performance') {
         if (!state.loading && !report.ready(window.ZymunoHybrid)) loadShopee(false);
         return;

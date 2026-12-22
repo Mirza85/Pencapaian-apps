@@ -58,6 +58,12 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
         assert(['brief','center'].includes(b.action));
         return r.fulfill({json:{ok:true,knowledge:'https://docs.google.com/spreadsheets/d/test',shops:[{id:'1',name:'Contoh'}],updated:{},report:{omzet:12345}}});
       }
+      if(url.pathname==='/api/shopee/reviews'&&role==='admin'){
+        const date=new Date(Date.now()+7*3600000).toISOString().slice(0,10);
+        return r.fulfill({json:{ok:true,shops:[{shop_id:'1',shop_name:'Contoh',sheet:false,at:Date.now()/1000,rows:[
+          {date,stars:[2,1,0,1,6],issues:{Kemasan:1},unanswered:2,closing:20,rated:8,completed:16,ratedDone:8,bands:[2,1,0,1,4]}
+        ]}]}});
+      }
       if(url.pathname==='/api/shopee/auto-sync')return r.fulfill({json:{ok:true,enabled:true,live:true,shops:3,sheets:true,heartbeat:Date.now(),intervals:{orders:1,ads:1,returns:3},jobs:[],history:[]}});
       if(url.pathname.startsWith('/api/shopee/')){
         requests.push(url.pathname);
@@ -96,7 +102,7 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
     if(role==='admin') {
       await p.selectOption('[aria-label="Fungsi API Shopee"]','auto');
       await p.getByText('Sinkronisasi otomatis',{exact:true}).waitFor();
-      assert.deepEqual(await p.locator('.spm-controls select:visible').evaluateAll(xs=>xs.map(x=>x.value)),['1','1','3']);
+      assert.deepEqual(await p.locator('.spm-controls select:visible').evaluateAll(xs=>xs.map(x=>x.value)),['1','1','3','3']);
       await p.selectOption('[aria-label="Fungsi API Shopee"]','performance');
       await p.waitForSelector('.spm-kpi');
     }
@@ -149,6 +155,23 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
       await dialog.getByRole('button',{name:'Analisis',exact:true}).click();
       assert.match(await dialog.locator('textarea[readonly]').inputValue(),/Evaluasi omzet[\s\S]*12345/);
       await dialog.getByRole('button',{name:'Tutup',exact:true}).click();
+    }
+    await p.selectOption('[aria-label="Fungsi API Shopee"]','reviews');
+    if(role==='reviewer'){
+      await p.getByText('Distribusi bintang').waitFor();
+      await p.selectOption('[aria-label="Dasar tanggal"]','review');
+      assert(await p.getByText('Perbandingan toko').isVisible());
+    }else if(role==='admin'){
+      await p.getByText('Distribusi bintang').waitFor();
+      assert.equal(await p.evaluate(()=>document.body.scrollWidth),375);
+      assert.equal(await p.locator('.spm-kpi strong').nth(2).innerText(),'40%');
+      assert.equal(await p.locator('.spm-kpi strong').nth(3).innerText(),'50%');
+      await p.getByText('âœ¦ Analisis penilaian',{exact:true}).click();
+      assert.equal(await p.locator('[aria-label="Sumber analisis"]').inputValue(),'reviews');
+      await p.getByRole('button',{name:'Siapkan pertanyaan',exact:true}).click();
+      assert.match(await p.locator('#ai-desk textarea[readonly]').inputValue(),/Kemasan/);
+    }else{
+      await p.getByText(/Belum ada toko live/).waitFor();
     }
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}

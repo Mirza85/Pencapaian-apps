@@ -1,7 +1,7 @@
 (function (Z) {
   'use strict';
   const {h,clear}=Z;
-  const labels={orders:'Pesanan',ads:'Iklan',returns:'Retur & refund'};
+  const labels={orders:'Pesanan',ads:'Iklan',returns:'Retur & refund',reviews:'Penilaian'};
   const stamp=t=>t?new Date(t).toLocaleString('id-ID',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'}):'—';
   const note=text=>h('p',{class:'p-sub',text});
   function list(title,headers,rows) {
@@ -23,7 +23,7 @@
         const inputs={};
         const controls=h('div',{class:'spm-controls'});
         for(const [key,name] of Object.entries(labels)) {
-          const select=h('select',{class:'sel'},[1,2,3,6,12,24].map(n=>h('option',{value:n,text:n+' jam',selected:s.intervals[key]===n})));
+          const select=h('select',{class:'sel'},[1,2,3,6,12,24].map(n=>h('option',{value:n,text:n+' jam',selected:(s.intervals[key]??3)===n})));
           inputs[key]=select;
           controls.append(h('label',{},name,select));
         }
