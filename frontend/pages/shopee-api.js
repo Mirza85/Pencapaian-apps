@@ -114,6 +114,7 @@
     r.tbPanel = h('section', { class: 'panel' }, h('div', { class: 'p-head' }, h('div', null, r.tbHead, r.tbSub)), r.tbHost);
     r.performance = h('section', { class:'spm', hidden:true });
     var report = Z.shopeePerformance(r.performance);
+    var reviewPeriod = {};
     r.cfgWrap = h('div', { class: 'stack', hidden: true });
     r.content.appendChild(h('div', { class: 'stack' }, r.msgBox, r.performance, r.mediaPanel, r.eqBox, r.minis, r.bkPanel, r.chPanel, r.tbPanel, r.cfgWrap));
 
@@ -573,7 +574,7 @@
           if(mySeq!==state.seq)return;
           if(!shops.some(s=>s.shop_id===state.shopId))state.shopId='all';
           populateShops(shops);
-          Z.showReviews(r.performance,shops,state.shopId,state.demo);
+          Z.showReviews(r.performance,shops,state.shopId,state.demo,reviewPeriod);
           setStatus(pg,false,state.demo?'Simulasi untuk pratinjau.':'Sumber: arsip KV · Muat ulang tidak memanggil Shopee.');
         }).catch(()=>{if(mySeq===state.seq)setStatus(pg,true,'Arsip penilaian gagal dibaca. Coba muat ulang.');})
         .finally(()=>{if(mySeq===state.seq){state.loading=false;r.shopSel.disabled=false;}});

@@ -166,6 +166,15 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
       assert.equal(await p.evaluate(()=>document.body.scrollWidth),375);
       assert.equal(await p.locator('.spm-kpi strong').nth(2).innerText(),'40%');
       assert.equal(await p.locator('.spm-kpi strong').nth(3).innerText(),'50%');
+      const period=p.getByRole('group',{name:'Periode penilaian'});
+      const wib=n=>new Date(Date.now()+25200000-n*86400000).toISOString().slice(0,10);
+      for(const [label,start,end] of [['Kemarin',1,1],['7 hari terakhir',6,0],['1 bulan terakhir',29,0],['Real time',0,0]]){
+        const button=period.getByRole('button',{name:label,exact:true});
+        await button.click();
+        assert.equal(await button.getAttribute('aria-pressed'),'true');
+        assert.equal(await p.getByLabel('Awal penilaian').inputValue(),wib(start));
+        assert.equal(await p.getByLabel('Akhir penilaian').inputValue(),wib(end));
+      }
       const daily=p.locator('.spm-card').filter({hasText:'Tren harian'});
       assert.deepEqual(await daily.locator('tbody td').allTextContents().then(a=>a.slice(1)),['10','40','25%','1 / 1']);
       await p.getByText('âœ¦ Analisis penilaian',{exact:true}).click();

@@ -35,20 +35,32 @@
   Z.reviewDemo=()=>[{shop_id:'demo',shop_name:'Toko simulasi',at:Date.now()/1000,sheet:true,since:date(89),
     rows:Array.from({length:90},(_,i)=>({date:date(i),stars:[i%2,1,1,4,48+i%5],unanswered:1,issues:{Kemasan:1},
       apiClosing:200,closing:200,completed:i<3?0:180,rated:i<3?0:56,ratedDone:i<3?0:55,bands:i<3?[0,0,0,0,0]:[1,1,1,3,50]}))}];
-  Z.showReviews=(host,shops,id,demo)=>{
+  Z.showReviews=(host,shops,id,demo,period={})=>{
     const selected=shops.filter(s=>id==='all'||s.shop_id===id);
     const input=(label,d)=>h('input',{type:'date','aria-label':label,value:d,min:date(89),max:date(0)});
-    const from=input('Awal penilaian',date(29)),to=input('Akhir penilaian',date(0));
+    const presets=[['Real time',0,0],['Kemarin',1,1],['7 hari terakhir',6,0],['1 bulan terakhir',29,0]];
+    const active=presets[period.index??3];
+    const from=input('Awal penilaian',active?date(active[1]):period.from);
+    const to=input('Akhir penilaian',active?date(active[2]):period.to);
+    const buttons=presets.map(([text,start,end])=>h('button',{type:'button',text,onclick:()=>{
+      from.value=date(start);
+      to.value=date(end);
+      draw();
+    }}));
+    const shortcuts=h('div',{class:'spm-tabs',role:'group','aria-label':'Periode penilaian'},buttons);
     const goal=h('input',{type:'number',min:1,max:100,value:30,class:'spm-goal'});
     const output=h('div',{class:'spm-body'});
     const field=(text,node)=>h('label',{},text,node);
     const ai=h('button',{class:'btn sp-btn-pri',text:'✦ Analisis penilaian',onclick:()=>Z.openAI('chat',id,'',[from.value,to.value],'reviews',Number(goal.value))});
-    host.replaceChildren(h('div',{class:'spm-controls'},field('Mulai',from),field('Sampai',to),field('Target dinilai (%)',goal),...(demo?[]:[ai])),output);
+    host.replaceChildren(shortcuts,note('WIB · Real time menampilkan hari ini hingga sinkronisasi terakhir. Rentang 7 dan 30 hari mencakup hari ini.'),h('div',{class:'spm-controls'},field('Mulai',from),field('Sampai',to),field('Target dinilai (%)',goal),...(demo?[]:[ai])),output);
     function draw(){
+      const index=presets.findIndex(([,start,end])=>from.value===date(start)&&to.value===date(end));
+      buttons.forEach((button,i)=>button.setAttribute('aria-pressed',String(i===index)));
       output.replaceChildren();
       ai.disabled=true;
       if(!from.value||!to.value||from.value>to.value||!from.validity.valid||!to.validity.valid||!goal.value||!goal.validity.valid)
         return output.append(note('Pilih tanggal dalam 90 hari terakhir dan target 1–100%.'));
+      Object.assign(period,{index,from:from.value,to:to.value});
       const rows=s=>s.rows.filter(r=>r.date>=from.value&&r.date<=to.value);
       const all=selected.flatMap(rows),a=stats(all);
       const days=(Date.parse(to.value)-Date.parse(from.value))/86400000+1;
@@ -69,7 +81,7 @@
       ai.disabled=false;
       const partial=covered<days*selected.length||selected.some(s=>s.limited&&s.since<=to.value&&s.since>=from.value||s.since>from.value||s.unlinked||s.skipped||s.incomplete);
       if(partial)output.append(h('div',{class:'spm-warning',text:'Data parsial · '+covered+' dari '+days*selected.length+' kombinasi tanggal dan toko memiliki data pencocokan pesanan. Jangan gunakan sebagai KPI final.'}));
-      if(to.value>date(21))output.append(note('Periode mencakup pesanan berusia kurang dari 21 hari. Rasio dinilai masih bisa bertambah. Hari ini belum lengkap.'));
+      if(to.value>date(21))output.append(note('Periode mencakup pesanan berusia kurang dari 21 hari. Rasio dinilai masih bisa bertambah.'+(to.value===date(0)?' Hari ini belum lengkap.':'')));
       output.append(h('div',{class:'spm-grid'},
         metric('Ulasan masuk',fmt(a.count),'Menurut tanggal ulasan'),
         metric('Rata-rata bintang',rating(a.stars),'Ulasan produk · skala 1–5'),
