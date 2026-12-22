@@ -135,6 +135,15 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
       await dialog.getByText('Tutup panduan').click();
       assert.match(await dialog.locator('textarea[readonly]').inputValue(),/12345/);
       await dialog.getByRole('button',{name:'Siapkan Skill',exact:true}).click();
+      const [download]=await Promise.all([p.waitForEvent('download'),dialog.getByText('Unduh skill (.zip)',{exact:true}).click()]);
+      assert.equal(download.suggestedFilename(),'zymuno-marketing-intelligence.zip');
+      const cfb=require('../frontend/vendor/xlsx.full.min.js').CFB;
+      const zip=cfb.read(fs.readFileSync(await download.path()),{type:'buffer'});
+      const md=Buffer.from(cfb.find(zip,'SKILL.md').content).toString('utf8');
+      assert.match(md,/^---\nname: zymuno-marketing-intelligence\ndescription: .+\n---\n/);
+      assert(md.includes('https://docs.google.com/spreadsheets/d/test/edit'));
+      assert(!md.includes('12345'));
+      await dialog.getByText('Pengaturan manual jika impor gagal').click();
       await dialog.getByRole('button',{name:'Salin petunjuk'}).waitFor();
       assert.equal(await dialog.locator('input[type=password]').count(),0);
       await dialog.getByRole('button',{name:'Analisis',exact:true}).click();
