@@ -60,3 +60,13 @@
 @media(max-width:640px) {
   .ai-fab {right:14px; bottom:14px; height:46px; min-width:46px; padding:0 12px}
 }
+
+#ai-desk .ai-guide {margin-top:12px;border:1px solid var(--line);border-radius:12px;background:var(--plane);padding:0 14px;font-size:13px;overflow-wrap:anywhere}
+#ai-desk .ai-guide summary {cursor:pointer;font-weight:600;padding:11px 0}
+#ai-desk .ai-guide>summary {color:var(--focus)}
+#ai-desk .ai-guide :is(p,ol) {margin:0 0 12px;line-height:1.6}
+#ai-desk .ai-guide ol {padding-left:20px}
+#ai-desk .ai-guide li+li {margin-top:7px}
+#ai-desk .ai-guide li::marker {color:var(--focus);font-weight:700}
+#ai-desk .ai-guide details {border-top:1px solid var(--line)}
+#ai-desk .ai-guide button {margin:6px 0 12px;width:100%}

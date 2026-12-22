@@ -10,7 +10,35 @@
   const btn=(text,onclick,main=false)=>h('button',{type:'button',text,onclick,class:main?'ai-main':''});
   const link=(text,href)=>h('a',{text,href,target:'_blank',rel:'noopener noreferrer'});
   const field=(title,node)=>h('label',{},title,node);
-  const gem='https://gemini.google.com/gems/view';
+  const gem='https://gemini.google.com/';
+  const skillDescription='Gunakan untuk evaluasi KPI Zymuno, omzet, trafik, promo, biaya iklan, Marketplace, Akuisisi dan CRM berdasarkan data yang tersedia.';
+  function usageGuide(){
+    const topic=(title,...lines)=>h('details',{},h('summary',{text:title}),...lines.map(text=>h('p',{text})));
+    const guide=h('details',{class:'ai-guide'},
+      h('summary',{text:'Panduan AI Center'}),
+      h('p',{text:'Mulai tanpa skill atau API key. AI Center menyiapkan ringkasan. Gemini menjawab setelah kamu mengirimnya.'}),
+      h('ol',{},...[
+        'Di Analisis, pilih Data Entry untuk mencoba evaluasi omzet. Pilih 30 hari agar hari ini yang belum lengkap tidak ikut dihitung.',
+        'Klik Gunakan contoh pertanyaan, sesuaikan teksnya, lalu klik Siapkan pertanyaan.',
+        'Periksa tanggal, cakupan toko dan isi pratinjau. Hindari data pembeli atau informasi rahasia.',
+        'Klik Salin untuk Gemini, lalu Buka Gemini pribadi. Tempel dan kirim di chat. Jika teks terlalu panjang, unggah file dari Unduh ringkasan (.txt).'
+      ].map(text=>h('li',{text}))),
+      topic('Sumber mana yang sesuai?',
+        'Data Entry · KPI manajemen. Omzet bersih Marketplace dihitung dari pesanan dibayar dikurangi retur satu kali.',
+        'Tinjauan Produk · Cek pengunjung, halaman dilihat dan keranjang dari unggahan ADV. Pilih toko yang datanya tersedia.',
+        'Full Funnel · Bandingkan biaya Akuisisi, trafik ADV, Marketplace dan CRM. Coba 60–90 hari untuk melihat jeda perubahan. Korelasi tidak membuktikan sebab-akibat.',
+        'API Shopee · Telusuri pesanan dan iklan per toko. Batas 31 hari juga berlaku jika API ditambahkan ke Full Funnel. Jangan tambahkan GMV iklan ke omzet resmi.'),
+      topic('Bagaimana mencatat dan mengevaluasi promo?',
+        'Tutup AI Center dan buka Aktivitas Marketing. Isi jenis, divisi, tanggal WIB, toko, varian, tujuan dan kondisi sebelum serta sesudah. Simpan dan cek status sinkronisasi.',
+        'Contoh untuk Promo Xtra yang dimatikan 14 Desember. Isi kondisi sebelum “Aktif” dan sesudah “Nonaktif”. Catat tujuan perubahan yang sebenarnya.',
+        'Buka kembali AI Center, pilih Full Funnel dan rentang 7–21 Desember. Cek catatan aktivitas di pratinjau, lalu tanyakan “Bandingkan 7–13 dengan 15–21 Desember. Apa yang berubah pada trafik dan omzet bersih? Periksa juga pengaruh 12.12.”',
+        'Pesan di chat Gemini tidak otomatis tersimpan sebagai aktivitas di dashboard.'),
+      topic('Skill atau spreadsheet tidak terbaca?',
+        'Di tab Siapkan Skill, periksa akses Drive dengan akun Gemini yang sama. Di chat, ketik / atau @ lalu pilih skill dari daftar.',
+        'Jika akses tetap gagal, gunakan ringkasan dari Analisis. Minta Gemini menyebutkan sumber dan tanggal terakhir yang terbaca. Siapkan ulang ringkasan setelah data diperbarui.'),
+      btn('Tutup panduan',()=>{guide.open=false;guide.querySelector('summary').focus();}));
+    return guide;
+  }
   let generation=0;
   Z.closeAI=()=>{generation++;dialog.close();dialog.replaceChildren();};
   dialog.onclose=()=>{if(!dialog.open)Z.closeAI();};
@@ -28,7 +56,7 @@
     const id=++generation;
     const current=()=>generation===id&&dialog.open&&hy.getSession()?.token===token;
     const body=h('div',{class:'ai-body'}),tabs=row(),status=h('div',{role:'status',text:'Membaca arsip…'});
-    dialog.replaceChildren(row(h('strong',{text:'✦ AI Center'}),note('Zymuno'),btn('Tutup',Z.closeAI)),tabs,body,status);
+    dialog.replaceChildren(row(h('strong',{text:'✦ AI Center'}),note('Zymuno'),btn('Tutup',Z.closeAI)),tabs,usageGuide(),body,status);
     dialog.showModal();
     const today=new Date(Date.now()+25200000).toISOString().slice(0,10);
     const useMonth=/^\d{4}-\d\d$/.test(month)&&month<=today.slice(0,7);
@@ -81,16 +109,19 @@
     }
     function render(next){
       tab=next;message('');
-      tabs.replaceChildren(btn('Analisis',()=>render('chat'),tab==='chat'),btn('Siapkan Gem',()=>render('settings'),tab==='settings'));
+      tabs.replaceChildren(btn('Analisis',()=>render('chat'),tab==='chat'),btn('Siapkan Skill',()=>render('settings'),tab==='settings'));
       body.replaceChildren();
       if(tab==='settings'){
         body.append(card(h('b',{text:'Zymuno Marketing Intelligence'}),
-          note('1. Buka Gemini dengan akun Google yang punya akses ke file, lalu pilih Gem baru.'),
-          link('Buka pengelola Gem ↗',gem),
-          note('2. Beri nama Gem dan tempel instruksi di kolom Instructions.'),
-          btn('Salin instruksi Gem',()=>copy(instructions),true),
-          h('details',{},h('summary',{text:'Baca instruksi'}),h('p',{text:instructions})),
-          note('3. Di Knowledge pilih Tambahkan file → Drive → Zymuno AI Knowledge. Simpan Gem.'),
+          note('Opsional. Buat satu skill untuk dipakai berulang kali dengan akun yang diizinkan mengakses data bisnis.'),
+          link('Buka Gemini ↗',gem),
+          note('1. Buka Sesuaikan → Keahlian atau Keterampilan. Pilih Tambahkan atau Buat, lalu template kosong. Jika masih di Pengelola Gem, klik Lihat keahlian.'),
+          note('2. Isi nama zymuno-marketing-intelligence. Salin deskripsi dan petunjuk ke kolom masing-masing.'),
+          btn('Salin deskripsi',()=>copy(skillDescription)),
+          btn('Salin petunjuk',()=>copy(instructions),true),
+          h('details',{},h('summary',{text:'Baca petunjuk'}),h('p',{text:instructions})),
+          note('3. Pilih Tambahkan file → Google Drive → Zymuno AI Knowledge. Klik Buat.'),
+          note('4. Di chat Gemini, ketik / atau @ dan pilih skill. Tanyakan “Apa nama tab dan tanggal data terakhir yang bisa kamu baca?” Cocokkan dengan spreadsheet.'),
           link('Periksa akses spreadsheet ↗',data.knowledge),
           note('Jika file tidak tersedia, gunakan ringkasan di tab Analisis. Hanya gunakan akun yang diizinkan untuk data bisnis.')),
           card(h('b',{text:'Data dan akses'}),

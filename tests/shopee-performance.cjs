@@ -119,18 +119,24 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
       assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
       assert.equal(await dialog.locator('[aria-label="Sumber analisis"]').inputValue(),'full');
       await dialog.getByText('60 hari',{exact:true}).click();
-      await dialog.getByText('Gunakan contoh pertanyaan').click();
+      await dialog.getByRole('button',{name:'Gunakan contoh pertanyaan',exact:true}).click();
       assert.match(await dialog.locator('textarea').inputValue(),/H\+14/);
       await dialog.locator('textarea').fill('Evaluasi omzet');
       await dialog.locator('[aria-label="Sumber analisis"]').selectOption('api');
       await dialog.getByText('30 hari',{exact:true}).click();
-      await dialog.getByText('Siapkan pertanyaan').click();
+      await dialog.getByRole('button',{name:'Siapkan pertanyaan',exact:true}).click();
       await dialog.locator('textarea[readonly]').waitFor();
       assert.match(await dialog.locator('textarea[readonly]').inputValue(),/12345/);
-      await dialog.getByText('Siapkan Gem').click();
-      await dialog.getByText('Salin instruksi Gem').waitFor();
+      await dialog.getByText('Panduan AI Center').click();
+      await dialog.getByText('Bagaimana mencatat dan mengevaluasi promo?').click();
+      assert(await dialog.getByText(/Tutup AI Center dan buka Aktivitas/).isVisible());
+      assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+      await dialog.getByText('Tutup panduan').click();
+      assert.match(await dialog.locator('textarea[readonly]').inputValue(),/12345/);
+      await dialog.getByRole('button',{name:'Siapkan Skill',exact:true}).click();
+      await dialog.getByText('Salin petunjuk').waitFor();
       assert.equal(await dialog.locator('input[type=password]').count(),0);
-      await dialog.getByText('Tutup').click();
+      await dialog.getByRole('button',{name:'Tutup',exact:true}).click();
     }
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}
