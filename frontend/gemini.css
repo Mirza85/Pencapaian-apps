@@ -70,3 +70,6 @@
 #ai-desk .ai-guide li::marker {color:var(--focus);font-weight:700}
 #ai-desk .ai-guide details {border-top:1px solid var(--line)}
 #ai-desk .ai-guide button {margin:6px 0 12px;width:100%}
+
+#ai-desk .ai-stage {border-top:1px solid var(--line);padding-top:12px}
+#ai-desk .ai-stage b {display:block;margin-bottom:8px;font-size:14px}

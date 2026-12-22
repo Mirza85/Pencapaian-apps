@@ -128,14 +128,17 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
       await dialog.locator('textarea[readonly]').waitFor();
       assert.match(await dialog.locator('textarea[readonly]').inputValue(),/12345/);
       await dialog.getByText('Panduan AI Center').click();
+      assert(await dialog.getByText('3. Panggil skill dan kirim pertanyaan').isVisible());
       await dialog.getByText('Bagaimana mencatat dan mengevaluasi promo?').click();
       assert(await dialog.getByText(/Tutup AI Center dan buka Aktivitas/).isVisible());
       assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
       await dialog.getByText('Tutup panduan').click();
       assert.match(await dialog.locator('textarea[readonly]').inputValue(),/12345/);
       await dialog.getByRole('button',{name:'Siapkan Skill',exact:true}).click();
-      await dialog.getByText('Salin petunjuk').waitFor();
+      await dialog.getByRole('button',{name:'Salin petunjuk'}).waitFor();
       assert.equal(await dialog.locator('input[type=password]').count(),0);
+      await dialog.getByRole('button',{name:'Analisis',exact:true}).click();
+      assert.match(await dialog.locator('textarea[readonly]').inputValue(),/Evaluasi omzet[\s\S]*12345/);
       await dialog.getByRole('button',{name:'Tutup',exact:true}).click();
     }
     assert.deepEqual(errors,[]);
