@@ -394,7 +394,7 @@ ATURAN ANALISIS & FORMAT JAWABAN:
   };
   const aiFab=$('#ai-fab');
   if(aiFab)aiFab.onclick=()=>{Z.openAI('chat');};
-  Z.openAI=async function(tab,shop='all',month='',range,sourceMode='full'){
+  Z.openAI=async function(tab,shop='all',month='',range,sourceMode='full',reviewGoal=30){
     const hy=window.ZymunoHybrid,token=hy.getSession()?.token;
     if(!token||hy.isReviewerRole())return;
     const id=++generation;
@@ -544,7 +544,7 @@ ATURAN ANALISIS & FORMAT JAWABAN:
           if(mode.value==='reviews'){
             if(Date.parse(to.value)-Date.parse(from.value)>89*86400000)throw Error('Penilaian maksimal 90 hari.');
             const archive=await hy.shopeeReviews();
-            prompt.push(JSON.stringify(Z.reviewBrief(archive.shops,store.value,from.value,to.value)));
+            prompt.push(JSON.stringify(Z.reviewBrief(archive.shops,store.value,from.value,to.value,reviewGoal)));
           }else if(mode.value!=='api'){
             local=Z.funnelBrief({mode:mode.value,start:from.value,end:to.value,today,
               variant:mode.value==='entry'?variant.value:'total',shop:trafficShop.value,activities:data.activities});

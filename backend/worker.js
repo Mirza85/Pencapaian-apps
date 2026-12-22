@@ -3152,13 +3152,45 @@ function classifyReview(r){
     ['Layanan',/tidak dibalas|admin lambat|tidak ramah/]].find(([,re])=>re.test(t));
   return issue?.[0]||'';
 }
-function ratingSummary(reviews,orders,start,end){
+async function reviewContext(env,id,months){
+  const products=new Map(),returns=new Set();
+  let hasReturns=false;
+  for(const month of months){
+    const archive=await kvGetJson(env,archiveBucketKey('orders',id,month),[]);
+    for(const row of archive){
+      if(!Array.isArray(row.sku_json))continue;
+      for(const item of row.sku_json){
+        if(!item.item_id)continue;
+        const name=String(item.product_name||'').toLowerCase();
+        const variant=['essential','for men','for femme'].filter(x=>name.includes(x));
+        const label=variant.length===1?variant[0]:'lainnya';
+        const key=String(item.item_id);
+        products.set(key,products.has(key)&&products.get(key)!==label?'lainnya':label);
+      }
+    }
+    const refunds=await kvGetJson(env,archiveBucketKey('returns',id,month),[]);
+    for(const row of refunds)if(row.order_sn&&row.record_type==='RETURN_REFUND'){
+      returns.add(String(row.order_sn));hasReturns=true;
+    }
+  }
+  return {products,returns,hasReturns};
+}
+function ratingSummary(reviews,orders,start,end,context){
   const byDay={},byOrder=new Map();
   const day=d=>byDay[d]||=( {date:d,stars:[0,0,0,0,0],issues:{},unanswered:0,flagged:0} );
   for(const r of reviews){
     if(r.date<start||r.date>end) continue;
     const row=day(r.date);
     row.stars[r.star-1]++;
+    if(context){
+      const label=context.products.get(r.item)||'lainnya';
+      row.variants ||= {};
+      (row.variants[label] ||= [0,0,0,0,0])[r.star-1]++;
+      if(context.hasReturns){
+        row.withReturn ||= 0;
+        if(r.sn&&context.returns.has(r.sn))row.withReturn++;
+      }
+    }
     if(!r.replied&&r.star<=3) row.unanswered++;
     if(r.issue){
       row.issues[r.issue]=(row.issues[r.issue]||0)+1;
@@ -3200,6 +3232,7 @@ async function syncRatings(env,cfg,raw,shops,job){
   const state=JSON.parse(await env.ZYMUNO_KV.get(key)||'{"reviews":[],"orders":{}}');
   const map=new Map(state.reviews.filter(r=>r.date>=start).map(r=>[r.id,r]));
   let cursor='',limited=false,oldest='',skipped=0;
+  // Older pages may stop at the shop cap. Never infer missing ratings from an empty day.
   for(let i=0;i<10;i++){
     const {response:p}=await shopeeShopCall(cfg,shop,'/api/v2/product/get_comment','GET',{page_size:100,cursor});
     const list=p?.item_comment_list??p?.comment_list;
@@ -3211,7 +3244,7 @@ async function syncRatings(env,cfg,raw,shops,job){
       if(!oldest||d<oldest)oldest=d;
       if(d<start)continue;
       const id=String(item.comment_id);
-      map.set(id,{id,date:d,sn:String(item.order_sn||''),star,issue:classifyReview(item),
+      map.set(id,{id,item:String(item.item_id||''),date:d,sn:String(item.order_sn||''),star,issue:classifyReview(item),
         replied:!!(item.comment_reply?.reply||item.reply?.reply)});
     }
     if(oldest&&oldest<start)break;
@@ -3235,7 +3268,7 @@ async function syncRatings(env,cfg,raw,shops,job){
   dates.sort((a,b)=>Number(!!orders[date(a)])-Number(!!orders[date(b)]));
   let incomplete=false;
   for(const n of dates){
-    if(cfg.meter.requests>=27)break;
+    if(cfg.meter.requests>=25)break;
     const d=date(n),prior=orders[d];
     if(prior&&n>0&&prior.at>=now-(n<=14?23: n<=30?71: 335)*3600&&wibDateFromSec(prior.at)>d)continue;
     const from=Date.parse(d+'T00:00:00+07:00')/1000;
@@ -3253,13 +3286,15 @@ async function syncRatings(env,cfg,raw,shops,job){
             items.set(String(o.order_sn),Number(o.order_status==='COMPLETED'));
         }
         next=p.more?p.next_cursor:'';
-        if(next&&cfg.meter.requests>=38)throw Error('partial');
+        if(next&&cfg.meter.requests>=32)throw Error('partial');
       }while(next);
       orders[d]={at:now,items:[...items]};
     }catch{incomplete=true;break;}
   }
-  const rows=ratingSummary(state.reviews,orders,start,date(0));
-  const result={rows,at:now,limited,since:coveredSince,skipped,incomplete,unlinked:state.reviews.filter(r=>!r.sn).length};
+  const months=new Set(Array.from({length:90},(_,i)=>date(i).slice(0,7)));
+  const context=await reviewContext(env,job.id,months);
+  const rows=ratingSummary(state.reviews,orders,start,date(0),context);
+  const result={rows,at:now,limited:limited&&coveredSince>start,since:coveredSince,skipped,incomplete,unlinked:state.reviews.filter(r=>!r.sn).length};
   const records=rows.map(r=>({id:job.id+'|'+r.date,shop_id:job.id,shop_name:job.name,date:r.date,
     closing:r.closing,completed:r.completed,rated:r.rated,rated_completed:r.ratedDone,
     unanswered:r.unanswered,issues:JSON.stringify(r.issues),coverage:coveredSince,limited:limited||skipped||incomplete||result.unlinked?'partial':'',

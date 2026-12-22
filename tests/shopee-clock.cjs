@@ -128,7 +128,9 @@ test('delivery cursor survives Sheets retry and does not repeat the refund query
 
 test('ratings sync preserves unique order counts, masks raw reviews and only publishes daily counts',async()=>{
  const f=fixture(),orig=f.context.shopeeShopCall;
- const r={order_sn:'private',create_time:Date.parse('2026-12-20T00:00:00+07:00')/1000,comment:'bocor secret',rating_star:1,comment_id:'1'};
+ f.store.set('shopee:archive:orders:1:2026-12',JSON.stringify([{sku_json:[{item_id:'15',product_name:'Zymuno For Femme'}]}]));
+ f.store.set('shopee:archive:returns:1:2026-12',JSON.stringify([{order_sn:'private',record_type:'RETURN_REFUND'}]));
+ const r={item_id:15,order_sn:'private',create_time:Date.parse('2026-12-20T00:00:00+07:00')/1000,comment:'bocor secret',rating_star:1,comment_id:'1'};
  f.context.shopeeShopCall=async(cfg,shop,path,m,p)=>{
    cfg.meter.requests++;
    if(path.endsWith('get_comment'))return {response:{item_comment_list:[r,r,{...r,comment_id:'2',rating_star:5}],more:false}};
@@ -142,7 +144,7 @@ test('ratings sync preserves unique order counts, masks raw reviews and only pub
  const a=out[0].rows[0];
  assert.equal(a.closing,1);assert.equal(a.rated,1);assert.equal(a.ratedDone,1);
  assert.equal(a.bands[0],1);assert.equal(a.stars[4],1);assert.equal(a.unanswered,1);
- assert.equal(a.issues.Kemasan,2);
+ assert.equal(a.issues.Kemasan,2);assert.equal(a.variants['for femme'][0],1);assert.equal(a.withReturn,2);
  assert.doesNotMatch(JSON.stringify([out,f.sheets]),/private|secret/);
  assert.equal(f.sheets[0].fn,'reviews');
  assert(cfg.meter.requests<=38);
