@@ -199,7 +199,7 @@
     function roleLabel(role) {
       if (role === 'reviewer') return 'Shopee Reviewer (Sandbox)';
       if (role === 'admin') return 'PT Ethos Admin';
-      return 'Member Tim (Read-Only)';
+      return 'Member Tim';
     }
 
     function sendPresencePing(force) {
@@ -321,7 +321,7 @@
         var inNewEmail = h('input', { type: 'email', class: 'inp', autocomplete: 'off', placeholder: 'Email Google (opsional)' });
         var inNewName = h('input', { type: 'text', class: 'inp', autocomplete: 'off', placeholder: 'Nama tampilan (mis: Budi Santoso)' });
         var inNewPass = h('input', { type: 'password', class: 'inp', autocomplete: 'new-password', placeholder: 'Password (wajib jika tanpa Google)' });
-        var inNewRole = h('select', { class: 'sel' }, h('option', { value: 'member', text: 'Member (Read-Only Dashboard & SKU)' }), h('option', { value: 'admin', text: 'Admin (Akses Penuh & Koneksi)' }));
+        var inNewRole = h('select', { class: 'sel' }, h('option', { value: 'member', text: 'Member (Kelola aktivitas sendiri)' }), h('option', { value: 'admin', text: 'Admin (Akses Penuh & Koneksi)' }));
         var inNewActive = h('select', { class: 'sel' }, h('option', { value: 'true', text: 'Aktif' }), h('option', { value: 'false', text: 'Nonaktif (Blokir Login)' }));
         var usrMsg = h('span', { class: 'p-sub', text: typeof initialMsg === 'string' ? initialMsg : (usrRes.restoredFromSheet ? 'Akun dipulihkan otomatis dari tab "Manajemen Akun" Spreadsheet.' : '') });
         var cancelEditBtn = h('button', { type: 'button', class: 'btn', text: 'Batal Edit', hidden: true });

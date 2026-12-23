@@ -78,8 +78,10 @@ test('What’s new opens once, dismiss, browse, navigate and sync acknowledgemen
     assert.equal(read,null);
     await open.click();
     assert.equal(await dialog.locator('details').count(),list.length);
-    await dialog.locator('details').first().getByText('Buka Kontribusi →').click();
-    assert.ok(p.url().endsWith('#kontribusi'));
+    const firstLink=list[0].items.find(item=>item[3]);
+    const destination=firstLink[3];
+    await dialog.locator('details').first().locator('article button').first().click();
+    assert.ok(p.url().endsWith('#'+destination));
     await open.click();
     await dialog.getByText('← Terbaru').click();
     await p.setViewportSize({width:375,height:720});

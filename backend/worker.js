@@ -51,7 +51,10 @@ function syncClock(env) {
 
 export default {
   async scheduled(event, env) {
+    const hourly=new Date(event.scheduledTime).getUTCMinutes()===12;
     await Promise.all([scheduledShopee(env,event.scheduledTime),
+      hourly && env.SHOPEE_CLOCK.getByName('marketing-v2').activity('POST',{role:'system'}, {action:'sync_sheet'})
+        .catch(()=>console.warn('Activity sync pending')),
       captureForecast(env,event.scheduledTime).catch(()=>console.warn('Forecast snapshot failed'))]);
   },
   async fetch(request, env, ctx) {
@@ -1410,66 +1413,15 @@ async function handleApi(request, url, env) {
 
   /* ---------- Marketing Activity Timeline Routes ---------- */
   if (path === '/api/marketing/activities') {
-    if (request.method === 'GET') {
-      if (session.role === 'reviewer') {
-        const demo = buildDemoMarketingActivities();
-        return jsonRes({ ok: true, isDemo: true, items: demo, logs: buildDemoActivityLogs(), updatedAt: '2026-12-20T09:00:00Z' });
-      }
-      const [store, logStore] = await Promise.all([readMarketingActivityStore(env), readMarketingActivityLogs(env)]);
-      return jsonRes({ ok: true, isDemo: false, items: store.items, logs: logStore.logs, updatedAt: store.updatedAt || '' });
-    }
-    if (session.role !== 'admin') {
-      return jsonRes({ ok: false, error: 'Hanya Admin yang dapat menambah, mengubah, atau menghapus aktivitas marketing.' }, 403);
-    }
-    if (request.method === 'POST') {
-      let body = {};
-      try { body = await request.json(); } catch { return jsonRes({ ok: false, error: 'Payload aktivitas tidak valid.' }, 400); }
-      const store = await readMarketingActivityStore(env);
-      if (body.action === 'sync_sheet') {
-        const logs = await appendMarketingActivityLog(env, session, 'SYNC_SHEET', {
-          id: '-',
-          activityType: 'Sinkronisasi Manual ke Sheet',
-          startDate: new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10),
-          endDate: new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10),
-          division: 'Semua Divisi',
-          store: 'Semua Toko',
-        }, 'Sinkron ulang ' + store.items.length + ' aktivitas ke Google Sheet');
-        const sheetSync = await mirrorMarketingActivitiesToSheet(env, store.items, logs);
-        return jsonRes({ ok: true, items: store.items, logs, updatedAt: store.updatedAt, sheetSync });
-      }
-      const existing = body.id ? store.items.find((x) => String(x.id) === String(body.id)) : null;
-      const item = normalizeMarketingActivity(body, session, existing);
-      if (item.error) return jsonRes({ ok: false, error: item.error }, 400);
-      const nextItems = store.items.filter((x) => String(x.id) !== String(item.id));
-      nextItems.push(item);
-      nextItems.sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || '')) || String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
-      const nextStore = { items: nextItems.slice(0, 1000), updatedAt: new Date().toISOString() };
-      await kvPutJson(env, KV_KEYS.MARKETING_ACTIVITIES, nextStore);
-      const actionType = existing ? 'UPDATE' : 'CREATE';
-      const detail = existing
-        ? `Diubah (${existing.activityType} -> ${item.activityType}; ${item.beforeState || '-'} -> ${item.afterState || '-'})`
-        : `Ditambahkan (${item.beforeState || '-'} -> ${item.afterState || '-'})`;
-      const logs = await appendMarketingActivityLog(env, session, actionType, item, detail);
-      const sheetSync = await mirrorMarketingActivitiesToSheet(env, nextStore.items, logs);
-      return jsonRes({ ok: true, item, items: nextStore.items, logs, updatedAt: nextStore.updatedAt, sheetSync });
-    }
-    if (request.method === 'DELETE') {
-      const id = String(url.searchParams.get('id') || '').trim();
-      if (!id) return jsonRes({ ok: false, error: 'ID aktivitas wajib diisi.' }, 400);
-      const store = await readMarketingActivityStore(env);
-      const target = store.items.find((x) => String(x.id) === id);
-      if (!target) {
-        return jsonRes({ ok: false, error: 'Aktivitas tidak ditemukan.' }, 404);
-      }
-      const nextItems = store.items.filter((x) => String(x.id) !== id);
-      const nextStore = { items: nextItems, updatedAt: new Date().toISOString() };
-      await kvPutJson(env, KV_KEYS.MARKETING_ACTIVITIES, nextStore);
-      const logs = await appendMarketingActivityLog(env, session, 'DELETE', target, `Dihapus (${target.activityType} ${target.startDate})`);
-      const sheetSync = await mirrorMarketingActivitiesToSheet(env, nextStore.items, logs);
-      return jsonRes({ ok: true, removed: id, items: nextStore.items, logs, updatedAt: nextStore.updatedAt, sheetSync });
-    }
+    if(session.role==='reviewer' && request.method==='GET')
+      return jsonRes({ok:true,isDemo:true,items:buildDemoMarketingActivities(),logs:buildDemoActivityLogs(),updatedAt:'2026-12-20T09:00:00Z'});
+    if(!session.uid || !['member','admin'].includes(session.role))return jsonRes({ok:false,error:'Akses terbatas.'},403);
+    const input=request.method==='POST'?await request.json().catch(()=>null):{id:url.searchParams.get('id'),revision:url.searchParams.get('revision')};
+    if(!input || typeof input!=='object')return jsonRes({ok:false,error:'Data tidak valid.'},400);
+    const actor={uid:session.uid,role:session.role,username:session.username,displayName:session.displayName};
+    const res=await env.SHOPEE_CLOCK.getByName('marketing-v2').activity(request.method,actor,input);
+    return jsonRes(res,res.status||200);
   }
-
   return jsonRes({ ok: false, error: `Endpoint tidak ditemukan: ${path}` }, 404);
 }
 
@@ -1482,134 +1434,7 @@ function normalizeShopLabel(s) {
 }
 
 async function readMarketingActivityStore(env) {
-  const raw = await kvGetJson(env, KV_KEYS.MARKETING_ACTIVITIES, null);
-  let items = raw && Array.isArray(raw.items) ? raw.items : [];
-  let updatedAt = String((raw && raw.updatedAt) || '');
-  if ((!raw || (!items.length && !updatedAt)) && env.SHOPEE_SHEET_URL) {
-    try {
-      const url = new URL(env.SHOPEE_SHEET_URL);
-      if (url.protocol === 'https:' && url.hostname === 'script.google.com') {
-        const resp = await fetch(url.href, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          signal: AbortSignal.timeout(12000),
-          body: JSON.stringify({ action: 'getMarketingActivities', apiKey: env.SHOPEE_SHEET_KEY || '', payload: {} }),
-        });
-        const body = resp.ok ? await resp.json().catch(() => null) : null;
-        if (body && body.ok && Array.isArray(body.items) && body.items.length) {
-          items = body.items;
-          updatedAt = new Date().toISOString();
-          await kvPutJson(env, KV_KEYS.MARKETING_ACTIVITIES, { items, updatedAt });
-        }
-      }
-    } catch {}
-  }
-  items.sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || '')) || String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
-  return { items, updatedAt };
-}
-
-function normalizeMarketingActivity(raw, session, existing) {
-  const clean = (v, max = 300) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
-  const startDate = clean(raw.startDate, 10);
-  const endDate = clean(raw.endDate || startDate, 10);
-  const validIso = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(Date.parse(d)) && new Date(d).toISOString().startsWith(d);
-  if (!validIso(startDate)) return { error: 'Tanggal mulai harus valid (YYYY-MM-DD).' };
-  if (!validIso(endDate) || endDate < startDate) return { error: 'Tanggal selesai harus sama atau setelah tanggal mulai.' };
-  const activityType = clean(raw.activityType, 120);
-  if (!activityType) return { error: 'Jenis aktivitas wajib dipilih atau diisi.' };
-  const division = clean(raw.division || 'Semua Divisi', 60);
-  const marketplace = clean(raw.marketplace || 'Semua', 60);
-  const store = clean(raw.store || 'Semua Toko', 100);
-  const variant = clean(raw.variant || 'Semua Varian', 80);
-  const beforeState = clean(raw.beforeState, 240);
-  const afterState = clean(raw.afterState, 240);
-  const goal = clean(raw.goal, 240);
-  const notes = clean(raw.notes, 600);
-  const nowIso = new Date().toISOString();
-  const id = existing && existing.id
-    ? String(existing.id)
-    : (clean(raw.id, 60) || ('ACT-' + startDate.replace(/-/g, '') + '-' + crypto.randomUUID().slice(0, 6).toUpperCase()));
-  const createdBy = (existing && existing.createdBy)
-    ? String(existing.createdBy)
-    : clean((session && (session.displayName || session.username || session.email)) || 'Admin', 80);
-  return {
-    id,
-    startDate,
-    endDate,
-    division,
-    marketplace,
-    store,
-    variant,
-    activityType,
-    beforeState,
-    afterState,
-    goal,
-    notes,
-    createdBy,
-    timestamp: nowIso,
-  };
-}
-
-async function readMarketingActivityLogs(env) {
-  const raw = await kvGetJson(env, KV_KEYS.MARKETING_ACTIVITY_LOGS, { logs: [] });
-  const logs = Array.isArray(raw && raw.logs) ? raw.logs : [];
-  return { logs };
-}
-
-async function appendMarketingActivityLog(env, session, action, item, detail) {
-  const store = await readMarketingActivityLogs(env);
-  const nowIso = new Date().toISOString();
-  const entry = {
-    id: 'LOG-' + nowIso.slice(0, 10).replace(/-/g, '') + '-' + crypto.randomUUID().slice(0, 6).toUpperCase(),
-    timestamp: nowIso,
-    action: String(action || 'CREATE').toUpperCase(),
-    activityId: String((item && item.id) || ''),
-    activityType: String((item && item.activityType) || ''),
-    startDate: String((item && item.startDate) || ''),
-    endDate: String((item && (item.endDate || item.startDate)) || ''),
-    division: String((item && item.division) || 'Semua Divisi'),
-    store: String((item && item.store) || 'Semua Toko'),
-    actor: String((session && (session.displayName || session.username || session.email)) || 'Admin').slice(0, 80),
-    detail: String(detail || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 320),
-  };
-  const next = [entry, ...store.logs].slice(0, 1500);
-  await kvPutJson(env, KV_KEYS.MARKETING_ACTIVITY_LOGS, { logs: next });
-  return next;
-}
-
-async function mirrorMarketingActivitiesToSheet(env, items, logs = null) {
-  if (!env.SHOPEE_SHEET_URL) return { ok: false, skipped: true };
-  try {
-    const url = new URL(env.SHOPEE_SHEET_URL);
-    if (url.protocol !== 'https:' || url.hostname !== 'script.google.com' || !/^\/macros\/s\/[^/]+\/exec$/.test(url.pathname)) {
-      return { ok: false, error: 'URL Apps Script tidak valid.' };
-    }
-    const resp = await fetch(url.href, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      signal: AbortSignal.timeout(25000),
-      body: JSON.stringify({
-        action: 'syncMarketingActivities',
-        apiKey: env.SHOPEE_SHEET_KEY || '',
-        payload: {
-          activities: Array.isArray(items) ? items : [],
-          logs: Array.isArray(logs) ? logs : undefined,
-        },
-      }),
-    });
-    if (!resp.ok) return { ok: false, error: 'HTTP ' + resp.status };
-    const body = await resp.json().catch(() => null);
-    if (!body || !body.ok) return { ok: false, error: (body && body.error) || 'Gagal menulis sheet Aktivitas.' };
-    return {
-      ok: true,
-      synced: Number(body.synced || 0),
-      logsSynced: Number(body.logsSynced || 0),
-      sheetName: body.sheetName || 'Aktivitas Marketing',
-      logSheetName: body.logSheetName || 'Activity Log',
-    };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
+  return (await kvGetJson(env,KV_KEYS.MARKETING_ACTIVITIES,null)) || {items:[],updatedAt:''};
 }
 
 function buildDemoActivityLogs() {

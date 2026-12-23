@@ -37,7 +37,6 @@ const CONFIG = {
   SHEET_SHOPEE_VIDEO: 'Shopee API Video',
   SHEET_SHOPEE_SKU: 'Shopee API SKU',
   SHEET_USERS: 'Manajemen Akun',
-  SHEET_MARKETING_ACTIVITIES: 'Aktivitas Marketing',
   SHEET_MARKETING_ACTIVITY_LOGS: 'Activity Log',
   // Opsional: isi ID folder Google Drive tujuan arsip file upload. Jika kosong, folder dibuat otomatis.
   DRIVE_FOLDER_ID: '',
@@ -147,18 +146,7 @@ function dispatchApiAction_(action, payload) {
   if (act === 'syncAuthUsers') {
     return syncAuthUsers_(p);
   }
-  if (act === 'getMarketingActivities') {
-    return getMarketingActivities_();
-  }
-  if (act === 'syncMarketingActivities') {
-    return syncMarketingActivities_(p);
-  }
-  if (act === 'getMarketingActivityLogs') {
-    return getMarketingActivityLogs_();
-  }
-  if (act === 'syncMarketingActivityLogs') {
-    return syncMarketingActivityLogs_(p);
-  }
+  if (act === 'reconcileActivitiesV2') return reconcileActivitiesV2_(p);
   throw new Error('Action tidak dikenal: ' + act);
 }
 
@@ -2159,57 +2147,7 @@ function syncAuthUsers_(body) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Marketing Activity Timeline (Worker KV -> Google Sheets)           */
-/* ------------------------------------------------------------------ */
-
-const MARKETING_ACTIVITY_HEADERS = [
-  'id', 'startDate', 'endDate', 'division', 'marketplace', 'store',
-  'variant', 'activityType', 'beforeState', 'afterState',
-  'goal', 'notes', 'createdBy', 'timestamp'
-];
-
-function marketingActivitySheet_() {
-  const ss = openSpreadsheet_();
-  const name = CONFIG.SHEET_MARKETING_ACTIVITIES || 'Aktivitas Marketing';
-  let sh = ss.getSheetByName(name);
-  if (!sh) {
-    sh = ss.insertSheet(name);
-  }
-  const width = MARKETING_ACTIVITY_HEADERS.length;
-  if (sh.getLastRow() === 0) {
-    sh.getRange(1, 1, 1, width).setValues([MARKETING_ACTIVITY_HEADERS]).setFontWeight('bold');
-    sh.setFrozenRows(1);
-  } else if (sh.getLastColumn() < width) {
-    sh.getRange(1, 1, 1, width).setValues([MARKETING_ACTIVITY_HEADERS]).setFontWeight('bold');
-  }
-  return sh;
-}
-
-function getMarketingActivities_() {
-  const ss = openSpreadsheet_();
-  const name = CONFIG.SHEET_MARKETING_ACTIVITIES || 'Aktivitas Marketing';
-  const sh = ss.getSheetByName(name);
-  if (!sh || sh.getLastRow() <= 1) {
-    return { ok: true, items: [] };
-  }
-  const rows = readValues_(sh, ss.getSpreadsheetTimeZone());
-  const headers = rows[0].map(function (h) { return String(h || '').trim(); });
-  const items = [];
-  for (let i = 1; i < rows.length; i++) {
-    const row = rows[i];
-    if (!row[0] && !row[1]) continue;
-    const obj = {};
-    headers.forEach(function (h, idx) {
-      if (!h) return;
-      const raw = row[idx];
-      obj[h] = typeof raw === 'string' ? raw.replace(/^'(?=[=+@\-])/, '').trim() : String(raw == null ? '' : raw);
-    });
-    if (!obj.startDate) continue;
-    items.push(obj);
-  }
-  return { ok: true, items: items };
-}
-
+/* Marketing Activity Timeline · Zymuno AI Knowledge */
 const MARKETING_ACTIVITY_LOG_HEADERS = [
   'id', 'timestamp', 'action', 'activityId', 'activityType',
   'startDate', 'endDate', 'division', 'store', 'actor', 'detail'
@@ -2236,11 +2174,9 @@ function writeMarketingActivityLogsSheet_(logs) {
   const sh = activityLogSheet_();
   const width = MARKETING_ACTIVITY_LOG_HEADERS.length;
   const lastRow = sh.getLastRow();
-  if (lastRow > 1) {
-    sh.getRange(2, 1, lastRow - 1, width).clearContent();
-  }
+  const existing = new Set(lastRow > 1 ? sh.getRange(2,1,lastRow-1,1).getDisplayValues().map(r=>r[0]) : []);
   const rows = (Array.isArray(logs) ? logs : [])
-    .filter(function (l) { return l && (l.id || l.action); })
+    .filter(function (l) { return l && l.id && !existing.has(l.id); })
     .map(function (l) {
       return [
         safeArchiveCell_(l.id || ''),
@@ -2257,97 +2193,65 @@ function writeMarketingActivityLogsSheet_(logs) {
       ];
     });
   if (rows.length) {
-    sh.getRange(2, 1, rows.length, width).setValues(rows);
+    sh.getRange(lastRow+1, 1, rows.length, width).setValues(rows);
   }
   return { synced: rows.length, sheetName: sh.getName() };
 }
 
-function getMarketingActivityLogs_() {
-  const ss = openSpreadsheet_();
-  const name = CONFIG.SHEET_MARKETING_ACTIVITY_LOGS || 'Activity Log';
-  const sh = ss.getSheetByName(name);
-  if (!sh || sh.getLastRow() <= 1) {
-    return { ok: true, logs: [] };
-  }
-  const rows = readValues_(sh, ss.getSpreadsheetTimeZone());
-  const headers = rows[0].map(function (h) { return String(h || '').trim(); });
-  const logs = [];
-  for (let i = 1; i < rows.length; i++) {
-    const row = rows[i];
-    if (!row[0] && !row[1]) continue;
-    const obj = {};
-    headers.forEach(function (h, idx) {
-      if (!h) return;
-      const raw = row[idx];
-      obj[h] = typeof raw === 'string' ? raw.replace(/^'(?=[=+@\-])/, '').trim() : String(raw == null ? '' : raw);
-    });
-    logs.push(obj);
-  }
-  return { ok: true, logs: logs };
-}
-
-function syncMarketingActivityLogs_(body) {
-  const incoming = body && Array.isArray(body.logs) ? body.logs : [];
+// Activity bridge v3.1. The existing Web App must run as an editor of both sheets.
+function reconcileActivitiesV2_(body) {
+  const secret = PropertiesService.getScriptProperties().getProperty('ACTIVITY_SYNC_KEY');
+  if (!secret || body.secret !== secret) return {ok:false,issue:'Periksa ACTIVITY_SYNC_KEY di Apps Script.'};
   const lock = LockService.getScriptLock();
-  lock.waitLock(25000);
+  lock.waitLock(15000);
   try {
-    const res = writeMarketingActivityLogsSheet_(incoming);
-    SpreadsheetApp.flush();
-    return { ok: true, synced: res.synced, sheetName: res.sheetName };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function syncMarketingActivities_(body) {
-  const incoming = body && Array.isArray(body.activities) ? body.activities : [];
-  const incomingLogs = body && Array.isArray(body.logs) ? body.logs : null;
-  const lock = LockService.getScriptLock();
-  lock.waitLock(25000);
-  try {
-    const sh = marketingActivitySheet_();
-    const width = MARKETING_ACTIVITY_HEADERS.length;
-    const lastRow = sh.getLastRow();
-    if (lastRow > 1) {
-      sh.getRange(2, 1, lastRow - 1, width).clearContent();
+    const book = SpreadsheetApp.openById('14aOoOdW7Ut8jUmWyglC3Mt9wwm7NpWNz-kE6xsOsB_Y');
+    const sh = book.getSheetByName('Aktivitas');
+    if (!sh) throw Error('Tab Aktivitas tidak ditemukan.');
+    const headers = ["ID aktivitas","Tanggal mulai","Tanggal selesai","Divisi","Marketplace","Toko","Varian","Jenis aktivitas","Kondisi sebelum","Kondisi sesudah","Tujuan","Catatan","Dibuat oleh","Timestamp"];
+    const head = sh.getRange(1,1,1,15).getDisplayValues()[0];
+    if (headers.some((name,i)=>head[i].trim().toLowerCase()!==name.toLowerCase()) || (head[14] && head[14]!=='Status arsip'))
+      return {ok:false,issue:'Periksa judul kolom A–O pada tab Aktivitas.'};
+    if(!head[14]){
+      if(sh.getLastRow()>1 && !sh.getRange(2,15,sh.getLastRow()-1,1).isBlank())throw Error('Kolom O terisi.');
+      sh.getRange(1,15).setValue('Status arsip');
     }
-    const nowIso = new Date().toISOString();
-    const rows = incoming
-      .filter(function (a) { return a && a.startDate && a.activityType; })
-      .map(function (a) {
-        return [
-          safeArchiveCell_(a.id || ''),
-          safeArchiveCell_(a.startDate || ''),
-          safeArchiveCell_(a.endDate || a.startDate || ''),
-          safeArchiveCell_(a.division || 'Semua Divisi'),
-          safeArchiveCell_(a.marketplace || 'Semua'),
-          safeArchiveCell_(a.store || 'Semua Toko'),
-          safeArchiveCell_(a.variant || 'Semua Varian'),
-          safeArchiveCell_(a.activityType || ''),
-          safeArchiveCell_(a.beforeState || ''),
-          safeArchiveCell_(a.afterState || ''),
-          safeArchiveCell_(a.goal || ''),
-          safeArchiveCell_(a.notes || ''),
-          safeArchiveCell_(a.createdBy || ''),
-          safeArchiveCell_(a.timestamp || nowIso)
-        ];
+    function rows(){
+      const map = new Map();
+      if(sh.getLastRow()<2)return map;
+      sh.getRange(2,1,sh.getLastRow()-1,15).getValues().forEach((raw,n)=>{
+        if(raw.every(v=>v===''))return;
+        const row=raw.map((v,i)=>v instanceof Date ?
+          (i===13?v.toISOString():Utilities.formatDate(v,book.getSpreadsheetTimeZone(),'yyyy-MM-dd')) :
+          String(v==null?'':v).trim());
+        if(!row[0] && row[7] && /^\d{4}-\d{2}-\d{2}$/.test(row[1])){
+          row[0]='ACT-'+row[1].replace(/-/g,'')+'-'+Utilities.getUuid().slice(0,12).toUpperCase();
+          sh.getRange(n+2,1).setValue(row[0]);
+        }
+        if(!row[0]||map.has(row[0])||!row[1]||!row[7])throw Error('Periksa ID, tanggal, dan jenis aktivitas pada baris '+(n+2));
+        map.set(row[0],{row,index:n+2});
       });
-    if (rows.length) {
-      sh.getRange(2, 1, rows.length, width).setValues(rows);
+      return map;
     }
-    let logRes = { synced: 0, sheetName: CONFIG.SHEET_MARKETING_ACTIVITY_LOGS || 'Activity Log' };
-    if (incomingLogs) {
-      logRes = writeMarketingActivityLogsSheet_(incomingLogs);
+    const existing=rows();
+    const same=(a,b)=>a&&b&&a.slice(0,12).every((v,i)=>v===b[i]);
+    const additions=[];
+    for(const change of body.changes||[]){
+      const row=change.row;
+      if(!Array.isArray(row)||row.length!==14||!row[0]||!row[7])throw Error('Aktivitas tidak valid.');
+      const current=existing.get(row[0]);
+      const output=row.concat(change.deleted?'ARSIP':'').map(safeArchiveCell_);
+      if(!current){
+        if(!change.base)additions.push(output);
+      }else if(same(current.row,change.base) && (current.row[14]==='ARSIP')===change.wasDeleted){
+        const range=sh.getRange(current.index,1,1,15);
+        if(range.getFormulas()[0].some(Boolean))continue;
+        range.setValues([output]);
+      }
     }
+    if(additions.length)sh.getRange(sh.getLastRow()+1,1,additions.length,15).setValues(additions);
+    const logs=writeMarketingActivityLogsSheet_(body.logs||[]);
     SpreadsheetApp.flush();
-    return {
-      ok: true,
-      synced: rows.length,
-      sheetName: sh.getName(),
-      logsSynced: logRes.synced,
-      logSheetName: logRes.sheetName
-    };
-  } finally {
-    lock.releaseLock();
-  }
+    return {ok:true,version:2,rows:Array.from(rows().values(),x=>x.row),logsSynced:logs.synced};
+  } finally { lock.releaseLock(); }
 }

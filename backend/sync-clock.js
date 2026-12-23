@@ -18,6 +18,14 @@ export class ShopeeClock extends DurableObject {
     this.storage = ctx.storage;
   }
 
+  async activity(method,user,body) {
+    const {handleActivity}=await import('./activities.js');
+    const run=()=>handleActivity(this.storage,this.env,method,user,body);
+    const task=(this.activityQueue||Promise.resolve()).then(run);
+    this.activityQueue=task.catch(()=>{});
+    return task;
+  }
+
   async status() {
     const s = await this.storage.get('clock') || initial();
     s.intervals.reviews ??= 3;

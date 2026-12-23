@@ -39,6 +39,7 @@ Data performa iklan dari API Shopee.
 Data retur dari API Shopee.
 
 8. Aktivitas
+Abaikan baris dengan Status arsip ARSIP. Untuk pencatatan di tab Aktivitas, jaga ID unik yang tetap, tanggal YYYY-MM-DD dan Jenis aktivitas. Jangan timpa data lain atau mengubah ID saat mengedit.
 Catatan perubahan strategi, aktivitas promosi, perubahan budget, dan keputusan bisnis apabila tersedia.
 
 9. Target

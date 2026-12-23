@@ -1198,47 +1198,10 @@
     }
     return res;
   }
-  async function mirrorActivitiesViaAppsScript(items, logs) {
-    if (!isAdminRole() || !getConfig().appsScriptUrl) return null;
-    try {
-      const shRes = await apiPost('syncMarketingActivities', { activities: items || [], logs: Array.isArray(logs) ? logs : undefined });
-      return shRes && shRes.ok ? shRes : { ok: false, error: (shRes && shRes.error) || 'Gagal tulis sheet.' };
-    } catch (e) {
-      return { ok: false, error: e && e.message ? e.message : String(e) };
-    }
-  }
-  async function saveMarketingActivity(activity) {
-    const res = await apiJson('/api/marketing/activities', {
-      method: 'POST',
-      body: JSON.stringify(activity || {}),
-    });
-    if ((!res.sheetSync || !res.sheetSync.ok) && isAdminRole() && getConfig().appsScriptUrl) {
-      const fallback = await mirrorActivitiesViaAppsScript(res.items || [], res.logs);
-      if (fallback) res.sheetSync = fallback;
-    }
-    return res;
-  }
-  async function deleteMarketingActivity(id) {
-    const res = await apiJson('/api/marketing/activities?id=' + encodeURIComponent(id), {
-      method: 'DELETE',
-    });
-    if ((!res.sheetSync || !res.sheetSync.ok) && isAdminRole() && getConfig().appsScriptUrl) {
-      const fallback = await mirrorActivitiesViaAppsScript(res.items || [], res.logs);
-      if (fallback) res.sheetSync = fallback;
-    }
-    return res;
-  }
-  async function syncMarketingActivitiesToSheet() {
-    const res = await apiJson('/api/marketing/activities', {
-      method: 'POST',
-      body: JSON.stringify({ action: 'sync_sheet' }),
-    });
-    if ((!res.sheetSync || !res.sheetSync.ok) && isAdminRole() && getConfig().appsScriptUrl) {
-      const fallback = await mirrorActivitiesViaAppsScript(res.items || [], res.logs);
-      if (fallback) res.sheetSync = fallback;
-    }
-    return res;
-  }
+  const postActivity = data => apiJson('/api/marketing/activities',{method:'POST',body:JSON.stringify(data)});
+  const saveMarketingActivity = data => postActivity(data);
+  const deleteMarketingActivity = (id,revision) => apiJson('/api/marketing/activities?id='+encodeURIComponent(id)+'&revision='+encodeURIComponent(revision||''),{method:'DELETE'});
+  const syncMarketingActivitiesToSheet = () => postActivity({action:'sync_sheet'});
 
   // Register Service Worker + PWA install button
   if ('serviceWorker' in navigator) {

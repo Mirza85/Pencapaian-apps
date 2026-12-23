@@ -1,5 +1,9 @@
 # AI HANDOVER LOG — ZYMUNO MARKETING INTELLIGENCE
 
+## 2026-12-23 · v3.1.0 · Aktivitas Marketing
+
+Member CRUD is scoped to the original session uid. Admin handles legacy and unverified SPS rows. marketing-v2 is a separate Durable Object instance of ShopeeClock. Its serialized timeline is mirrored to KV. Never edit KV directly after initialization. AI Knowledge / Aktivitas A:N is reconciled by ID, O = ARSIP. Data Zymuno Apps V2 receives append-only Activity Log. Scheduled at minute 12 and after changes. Deploy backend/Code.gs in the existing Apps Script deployment and set ACTIVITY_SYNC_KEY from admin Aktivasi SPS. Until verified, the queue remains pending. Preserve custom Apps Script settings.
+
 ## 2026-12-23 · Zymuno Dashboard v3.0.0
 
 Release notes live in `frontend/changelog.json`. For subsequent releases, follow the shared release checklist in `AGENTS.md`. The sidebar, dialog and account-specific KV read marker use this feed. Older dated groups summarize Git history and do not claim historical version numbers.

@@ -71,7 +71,7 @@
         r.storeSel.addEventListener('change', function (e) { state.store = e.target.value; renderList(); });
         r.searchInp = h('input', { type: 'search', class: 'inp', style: 'min-width:170px', placeholder: 'Cari jenis / catatan...' });
         r.searchInp.addEventListener('input', function (e) { state.query = String(e.target.value || '').toLowerCase().trim(); renderList(); });
-        r.sheetSyncBtn = h('button', { type: 'button', class: 'btn', onclick: function () { runSyncSheet(); } }, 'Sinkron ke Sheet');
+        r.sheetSyncBtn = h('button', { type: 'button', class: 'btn', onclick: function () { runSyncSheet(); } }, 'Sinkron dua arah');
         bar.appendChild(r.monthSel);
         bar.appendChild(r.divSel);
         bar.appendChild(r.storeSel);
@@ -88,12 +88,13 @@
     }
 
     var r = pg.r;
+    r.connection=h('div',{class:'stack'});
     r.msgBox = h('div', { class: 'notice', hidden: true });
     r.eqBox = h('section', { class: 'eq', 'aria-label': 'Ringkasan Aktivitas' }, tileEl(pg, 'A1'), tileEl(pg, 'A2', '•'), tileEl(pg, 'A3', '→'));
     r.formPanel = h('section', { class: 'panel stack', hidden: true });
     r.listPanel = h('section', { class: 'panel stack' });
     r.logPanel = h('section', { class: 'panel stack' });
-    r.content.appendChild(h('div', { class: 'stack' }, r.msgBox, r.eqBox, r.formPanel, r.listPanel, r.logPanel));
+    r.content.appendChild(h('div', { class: 'stack' }, r.msgBox, r.connection, r.eqBox, r.formPanel, r.listPanel, r.logPanel));
 
     function setBanner(text, isErr) {
       if (!text) { r.msgBox.hidden = true; return; }
@@ -136,9 +137,56 @@
     }
 
     var formRefs = null;
-    function renderForm(isAdmin, isRev) {
+    function renderSync(res) {
+      clear(r.connection);
+      if (res.isDemo) return;
+      const hy=window.ZymunoHybrid, sync=res.sheetSync;
+      const count=state.items.filter(it=>it.pending).length;
+      const info=sync?.ok?'SPS terverifikasi · '+sync.synced+' aktivitas':'Belum sinkron · '+(sync?.error||'Menunggu koneksi admin.');
+      r.connection.append(h('div',{class:sync?.ok?'notice':'err',text:info+(sync?.at?' · Terakhir terhubung '+fmtWibTs(sync.at):'')}));
+      r.connection.append(h('p',{class:'p-sub',text:'Zymuno AI Knowledge → Aktivitas · Setiap jam pada menit ke-12 · '+count+' menunggu. Input SPS tanpa pemilik terverifikasi hanya dapat diedit admin.'}));
+      if(!hy.isAdminRole())return;
+      if(!sync?.ok){
+        const result=h('p',{role:'status'});
+        const setup=h('details',null,h('summary',{text:'Aktivasi SPS untuk admin'}),
+          h('p',{text:'Di Apps Script Data Zymuno Apps V2, pasang Code.gs v3.1. Salin kunci ke Project Settings → Script Properties → ACTIVITY_SYNC_KEY. Perbarui deployment Web App yang sama lalu klik Sinkron dua arah.'}),
+          h('a',{class:'btn',target:'_blank',rel:'noopener',href:'https://github.com/Mirza85/Pencapaian-apps/blob/main/backend/Code.gs'},'Buka Code.gs'),
+          h('button',{type:'button',class:'btn',onclick:async()=>{
+            try{
+              const data=await hy.saveMarketingActivity({action:'bridge'});
+              await navigator.clipboard.writeText(data.secret);
+              result.textContent='Kunci disalin. Tempel hanya di properti Apps Script.';
+            }catch{result.textContent='Gagal menyalin. Periksa izin clipboard.';}
+          }},'Salin kunci sinkronisasi'),result);
+        r.connection.append(setup);
+      }
+      if(res.archived?.length){
+        r.connection.append(h('details',null,h('summary',{text:'Arsip aktivitas ('+res.archived.length+')'}),
+          res.archived.map(it=>h('p',null,it.startDate+' · '+it.activityType+' ',h('button',{class:'btn',type:'button',onclick:async()=>{
+            try{applyResult(await hy.saveMarketingActivity({action:'restore',id:it.id}));}
+            catch(e){setBanner(e.message,true);}
+          }},'Pulihkan')))));
+      }
+    }
+
+    function applyResult(res) {
+      state.items=res.items||[];
+      state.logs=res.logs||[];
+      state.updatedAt=res.updatedAt||'';
+      if(Z.DATA&&!res.isDemo)Z.DATA.aktivitas=state.items;
+      renderSync(res);
+      populateFilters();
+      renderList();
+      renderLogPanel();
+    }
+
+    function canWrite(){
+      return ['admin','member'].includes(window.ZymunoHybrid?.getSession()?.user?.role);
+    }
+
+    function renderForm(allowed, isRev) {
       clear(r.formPanel);
-      if (!isAdmin || isRev) {
+      if (!allowed || isRev) {
         r.formPanel.hidden = true;
         return;
       }
@@ -166,13 +214,11 @@
           customTypeIn.hidden = false;
           customTypeIn.value = editing.activityType || '';
         }
-        divIn.value = DIVISIONS.indexOf(editing.division) >= 0 ? editing.division : 'Semua Divisi';
-        mpIn.value = MARKETPLACES.indexOf(editing.marketplace) >= 0 ? editing.marketplace : 'Semua';
-        if (!Array.prototype.some.call(storeIn.options, function (o) { return o.value === editing.store; }) && editing.store) {
-          storeIn.appendChild(h('option', { value: editing.store, text: editing.store }));
-        }
-        storeIn.value = editing.store || 'Semua Toko';
-        varIn.value = VARIANTS.indexOf(editing.variant) >= 0 ? editing.variant : 'Semua Varian';
+        [[divIn,editing.division],[mpIn,editing.marketplace],[storeIn,editing.store],[varIn,editing.variant]].forEach(([el,value])=>{
+          if(value==null)return;
+          if(!Array.from(el.options).some(o=>o.value===value))el.appendChild(h('option',{value,text:value||'Belum diisi'}));
+          el.value=value;
+        });
         beforeIn.value = editing.beforeState || '';
         afterIn.value = editing.afterState || '';
         goalIn.value = editing.goal || '';
@@ -187,7 +233,7 @@
         if (!endIn.value || endIn.value < startIn.value) endIn.value = startIn.value;
       });
 
-      var formMsg = h('p', { class: 'p-note', role: 'status', text: 'Tersimpan ke Cloudflare KV + tab "Aktivitas Marketing" (Google Sheet) dan otomatis terbaca di Zymuno AI Knowledge & AI Center.' });
+      var formMsg = h('p', { class: 'p-note', role: 'status', text: 'Simpan ke dashboard. Perubahan akan dikirim ke SPS. Member hanya dapat mengedit dan mengarsipkan aktivitas sendiri.' });
       var submitBtn = h('button', {
         type: 'button', class: 'btn sp-btn-pri',
         onclick: function () {
@@ -202,6 +248,7 @@
           submitBtn.textContent = 'Menyimpan...';
           hy.saveMarketingActivity({
             id: editing ? editing.id : '',
+            revision: editing?.timestamp,
             startDate: startIn.value,
             endDate: endVal,
             division: divIn.value,
@@ -215,17 +262,9 @@
             notes: notesIn.value.trim()
           }).then(function (res) {
             state.editId = '';
-            state.items = res.items || state.items;
-            state.logs = res.logs || state.logs;
-            state.updatedAt = res.updatedAt || new Date().toISOString();
-            if (Z.DATA) Z.DATA.aktivitas = state.items;
-            var shNote = res.sheetSync && res.sheetSync.ok
-              ? ' • Sinkron ke Google Sheet ("' + (res.sheetSync.sheetName || 'Aktivitas Marketing') + '") OK'
-              : (res.sheetSync && res.sheetSync.error ? ' • KV OK (Sheet: ' + res.sheetSync.error + ')' : ' • Tersimpan di KV');
-            setStatus(pg, false, 'Aktivitas "' + actType + '" tersimpan' + shNote);
-            populateFilters();
-            renderForm(true, false);
-            renderList();
+            applyResult(res);
+            setStatus(pg,!res.sheetSync?.ok,'Aktivitas tersimpan di dashboard.');
+            renderForm(true,false);
           }).catch(function (err) {
             submitBtn.disabled = false;
             submitBtn.textContent = editing ? 'Simpan Perubahan' : 'Simpan Aktivitas';
@@ -281,7 +320,7 @@
       r.listPanel.appendChild(h('div', { class: 'p-head' },
         h('div', null,
           h('h2', { text: 'Timeline Aktivitas Marketing (' + f0(list.length) + ')' }),
-          h('p', { class: 'p-sub', text: state.isDemo ? 'Menampilkan simulasi Sandbox Demo untuk Reviewer.' : 'Terhubung ke tab Aktivitas pada Zymuno AI Knowledge & konteks AI Center.' })
+          h('p', { class: 'p-sub', text: state.isDemo ? 'Menampilkan simulasi Sandbox Demo untuk Reviewer.' : 'Aktivitas untuk konteks AI Center dan Marketing Intelligence.' })
         )
       ));
 
@@ -298,6 +337,7 @@
       list.forEach(function (it) {
         var dateSpan = it.endDate && it.endDate !== it.startDate ? (it.startDate + ' s/d ' + it.endDate) : it.startDate;
         var badges = h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;align-items:center' },
+          h('span',{class:'sp-cat-tag',text:(it.source||'Website')+(it.conflict?' · Konflik':it.pending?' · Menunggu SPS':'')}),
           h('span', { class: 'sp-cat-tag', text: dateSpan }),
           h('span', { class: 'sp-cat-tag', text: it.division || 'Semua Divisi' }),
           h('span', { class: 'sp-cat-tag', text: it.marketplace || 'Semua' }),
@@ -317,7 +357,7 @@
             }
           }, '✦ Analisis di AI Center'));
         }
-        if (canEdit) {
+        if (canEdit || it.editable) {
           actBtns.appendChild(h('button', {
             type: 'button', class: 'btn',
             onclick: function () {
@@ -330,16 +370,11 @@
             type: 'button', class: 'btn',
             onclick: function () {
               if (!confirm('Hapus aktivitas "' + it.activityType + '" (' + it.startDate + ')?')) return;
-              hy.deleteMarketingActivity(it.id).then(function (res) {
+              hy.deleteMarketingActivity(it.id,it.timestamp).then(function (res) {
                 if (state.editId === it.id) state.editId = '';
-                state.items = res.items || [];
-                state.logs = res.logs || state.logs;
-                state.updatedAt = res.updatedAt || '';
-                if (Z.DATA) Z.DATA.aktivitas = state.items;
-                setStatus(pg, false, 'Aktivitas dihapus & arsip diperbarui.');
-                populateFilters();
-                renderForm(true, false);
-                renderList();
+                applyResult(res);
+                setStatus(pg,!res.sheetSync?.ok,'Aktivitas dipindahkan ke arsip.');
+                renderForm(true,false);
               }).catch(function (e) { setBanner(e.message, true); });
             }
           }, 'Hapus'));
@@ -375,7 +410,7 @@
       r.logPanel.appendChild(h('div', { class: 'p-head' },
         h('div', null,
           h('h2', { text: 'Activity Log — Riwayat Input & Perubahan (' + f0(logs.length) + ')' }),
-          h('p', { class: 'p-sub', text: 'Setiap input, edit, hapus, dan sinkronisasi aktivitas tercatat otomatis ke KV & sheet "Activity Log" di Data Zymuno Apps V2.' })
+          h('p', { class: 'p-sub', text: 'Riwayat dashboard dikirim ke tab Activity Log di Data Zymuno Apps V2 saat sinkronisasi berhasil.' })
         )
       ));
       if (!logs.length) {
@@ -404,64 +439,59 @@
 
     function runSyncSheet() {
       var hy = window.ZymunoHybrid;
-      if (!hy || !hy.isAdminRole || !hy.isAdminRole() || hy.isReviewerRole()) return;
+      if (!canWrite()) return;
       r.sheetSyncBtn.disabled = true;
       r.sheetSyncBtn.textContent = 'Menyinkronkan...';
       hy.syncMarketingActivitiesToSheet().then(function (res) {
         r.sheetSyncBtn.disabled = false;
-        r.sheetSyncBtn.textContent = 'Sinkron ke Sheet';
-        var sh = res && res.sheetSync;
-        if (sh && sh.ok) {
-          if (res.logs) { state.logs = res.logs; renderLogPanel(); }
-          setStatus(pg, false, 'Sinkron Google Sheet OK (' + f0(sh.synced || state.items.length) + ' aktivitas, ' + f0(sh.logsSynced || (state.logs || []).length) + ' log).');
-          setBanner('', false);
-        } else {
-          setBanner((sh && sh.error) || 'Web App URL Apps Script belum terhubung atau belum di-deploy ulang.', true);
-        }
+        r.sheetSyncBtn.textContent = 'Sinkron dua arah';
+        applyResult(res);
+        setStatus(pg,!res.sheetSync?.ok,res.sheetSync?.ok?'Sinkronisasi dua arah selesai.':'Data web aman. Sinkronisasi SPS tertunda.');
+        setBanner('',false);
       }).catch(function (err) {
         r.sheetSyncBtn.disabled = false;
-        r.sheetSyncBtn.textContent = 'Sinkron ke Sheet';
+        r.sheetSyncBtn.textContent = 'Sinkron dua arah';
         setBanner(err && err.message ? err.message : String(err), true);
       });
     }
 
     function loadActivities(force) {
+      if(state.loading)return;
       var hy = window.ZymunoHybrid;
       if (!hy || !hy.getSession()) return;
       var isRev = hy.isReviewerRole();
-      var isAdmin = !!(hy.isAdminRole && hy.isAdminRole());
+      var allowed = canWrite();
       r.sub.textContent = 'Pencatatan perubahan strategi marketing (Meta, Promo XTRA, harga, voucher, campaign, stok) sebagai konteks AI Knowledge & analisis sebelum-sesudah.';
       r.content.hidden = false;
       r.error.hidden = true;
       r.empty.hidden = true;
-      r.sheetSyncBtn.hidden = !isAdmin || isRev;
+      r.sheetSyncBtn.hidden = !allowed || isRev;
       setStatus(pg, false, 'Memuat riwayat aktivitas marketing...');
+      state.loading=true;
       hy.getMarketingActivities(!!force).then(function (res) {
         state.items = (res && res.items) || [];
         state.logs = (res && res.logs) || [];
         state.updatedAt = (res && res.updatedAt) || '';
         state.isDemo = !!(res && res.isDemo);
+        renderSync(res);
         if (Z.DATA && !state.isDemo) Z.DATA.aktivitas = state.items;
         r.stamp.textContent = state.updatedAt ? ('Diperbarui ' + fmtWibTs(state.updatedAt)) : 'Siap';
         setStatus(pg, false, state.isDemo ? 'Sandbox Demo Aktivitas Marketing.' : ('Tersimpan ' + f0(state.items.length) + ' aktivitas di KV & siap sinkron ke Sheet.'));
         setBanner('', false);
         populateFilters();
-        renderForm(isAdmin, isRev);
+        state.editId='';
+        renderForm(allowed, isRev);
         renderList();
+        renderLogPanel();
       }).catch(function (err) {
         setStatus(pg, true, 'Gagal memuat aktivitas: ' + (err && err.message ? err.message : String(err)));
         setBanner(err && err.message ? err.message : String(err), true);
-      });
+      }).finally(()=>{state.loading=false;});
     }
 
     pg.draw = function () {};
     pg.render = function () {
-      if (!state.items.length && !state.loading) loadActivities(false);
-      else {
-        var hy = window.ZymunoHybrid;
-        renderForm(!!(hy && hy.isAdminRole && hy.isAdminRole()), !!(hy && hy.isReviewerRole && hy.isReviewerRole()));
-        renderList();
-      }
+      loadActivities(false);
     };
     return pg;
   })();

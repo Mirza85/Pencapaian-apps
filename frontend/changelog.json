@@ -1,5 +1,29 @@
 [
   {
+    "version": "3.1.0",
+    "date": "2026-12-23",
+    "title": "Kolaborasi Aktivitas Marketing",
+    "notify": true,
+    "items": [
+      [
+        "Fitur baru",
+        "Aktivitas untuk ADV",
+        "Member bisa mencatat, mengedit, dan mengarsipkan aktivitas sendiri. Admin dapat mengelola semua aktivitas dan memulihkan arsip.",
+        "aktivitas"
+      ],
+      [
+        "Penting",
+        "Satu tab untuk aktivitas",
+        "Gunakan Zymuno AI Knowledge → Aktivitas untuk input SPS. Aktivitas tanpa pemilik akun terverifikasi dikelola admin. Data Zymuno Apps V2 menyimpan Activity Log."
+      ],
+      [
+        "Peningkatan",
+        "Status sinkronisasi",
+        "Setelah koneksi admin aktif, perubahan web dikirim saat disimpan. Data SPS diperiksa tiap jam. Perhatikan tanda menunggu dan konflik sebelum memakai data di AI Center."
+      ]
+    ]
+  },
+  {
     "version": "3.0.0",
     "date": "2026-12-23",
     "title": "Rencanakan sisa bulan",
