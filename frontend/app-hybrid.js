@@ -262,7 +262,8 @@
     return { item: item, mode: 'local' };
   }
 
-  async function uploadTinjauanFile(file, storeInput) {
+  async function uploadTinjauanFile(file, storeInput, dailyDate) {
+    if (isReviewerRole()) throw new Error('Upload tidak tersedia dalam mode demo.');
     if (!window.ZymunoParsers) throw new Error('Parser XLSX belum dimuat.');
     const store = {
       id: storeInput.id,
@@ -270,7 +271,7 @@
       kanal: storeInput.kanal === 'lazada' ? 'lazada' : 'shopee',
       status: storeInput.status || '',
     };
-    const parsed = await window.ZymunoParsers.parseTinjauanProdukUploadFile(file, store);
+    const parsed = await window.ZymunoParsers.parseTinjauanProdukUploadFile(file, store, dailyDate);
     const cfg = getConfig();
 
     let driveFileUrl = '';
@@ -307,11 +308,12 @@
     const finalRecords = parsed.records.map((r) =>
       Object.assign({}, r, { driveFileUrl: driveFileUrl || r.driveFileUrl })
     );
-    const existing = readJson(STORAGE_KEYS.TINJAUAN, []);
-    const merged = window.ZymunoParsers.mergeTinjauanRecords(existing, finalRecords);
-    writeStr(STORAGE_KEYS.TINJAUAN, JSON.stringify(merged));
-
     const cached = readJson(STORAGE_KEYS.DATA_CACHE, null);
+    const current = window.ZymunoApp?.DATA?.tinjauanProduk || cached?.tinjauanProduk || [];
+    const merge = window.ZymunoParsers.mergeTinjauanRecords;
+    const local = merge(readJson(STORAGE_KEYS.TINJAUAN, []), finalRecords);
+    writeStr(STORAGE_KEYS.TINJAUAN, JSON.stringify(local));
+    const merged = merge(current, local);
     if (cached) {
       cached.tinjauanProduk = merged;
       writeStr(STORAGE_KEYS.DATA_CACHE, JSON.stringify(cached));
@@ -336,6 +338,8 @@
     return {
       records: merged,
       uploadedCount: finalRecords.length,
+      uploadedDate: finalRecords.length === 1 ? finalRecords[0].date : null,
+      hourly: parsed.hourly,
       detectedMonths: parsed.detectedMonths,
       driveFileUrl: driveFileUrl,
       driveFolderUrl: driveFolderUrl,
@@ -800,11 +804,8 @@
     return _origSaveEvaluation(ev);
   }
 
-  async function safeUploadTinjauanFile(file, storeName, kanal) {
-    if (isReviewerRole()) {
-      return _origUploadTinjauanFile(file, storeName, kanal);
-    }
-    return _origUploadTinjauanFile(file, storeName, kanal);
+  async function safeUploadTinjauanFile(file, store, dailyDate) {
+    return _origUploadTinjauanFile(file, store, dailyDate);
   }
 
   function skuCacheScopeKey(opts) {

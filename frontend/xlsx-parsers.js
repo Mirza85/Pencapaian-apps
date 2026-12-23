@@ -160,8 +160,8 @@ function parseFlexDateIso(v) {
     return null;
 }
 const COLUMN_MATCHERS = [
-    ['pengunjungProduk', /^pengunjung produk \(kunjungan\)/],
-    ['halamanDilihat', /^halaman produk dilihat/],
+    ['pengunjungProduk', /^pengunjung produk(?: \(kunjungan\))?$/],
+    ['halamanDilihat', /^halaman (?:produk )?dilihat/],
     ['produkDikunjungi', /^produk dikunjungi$/],
     ['melihatTanpaMembeli', /^pengunjung melihat tanpa membeli/],
     ['tingkatTanpaMembeli', /^tingkat pengunjung melihat tanpa membeli/],
@@ -222,13 +222,78 @@ async function fileToBase64(file) {
     }
     return btoa(binary);
 }
+function overviewDate(value) {
+    const raw = String(value ?? '').trim().replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3').replace(/\//g, '-');
+    const iso = parseFlexDateIso(typeof value === 'number' && value < 70000 ? Math.floor(value) : raw);
+    if (!iso) return null;
+    const d = new Date(iso + 'T00:00:00Z');
+    return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
+function overviewRows(aoa, headerIdx, dateCol, visitorCol, fileName, manual) {
+    const header = aoa[headerIdx].map(normHeader);
+    const timeCol = header.findIndex(h => /^(jam|waktu|hour|time)(\b|$)/.test(h));
+    const labelCol = timeCol >= 0 ? timeCol : dateCol;
+    const rows = aoa.slice(headerIdx + 1).filter(row => /\d/.test(String(row[visitorCol] ?? '')));
+    const total = rows.filter(row => row.some(c => /^(total|total keseluruhan|semua|keseluruhan|ringkasan|summary|grand total)$/i.test(String(c).trim())));
+    const detail = rows.filter(row => !total.includes(row));
+    const dated = detail.map(row => ({row, iso: overviewDate(row[dateCol])})).filter(x => x.iso);
+    const days = new Set(dated.map(x => x.iso));
+    const hourly = detail.length > 0 && detail.every(row => {
+        const v = row[labelCol];
+        return (typeof v === 'number' && ((v >= 0 && v < 1) || (timeCol >= 0 && v >= 0 && v < 24) || (v > 35000 && v < 70000)))
+            || /\b(?:[01]?\d|2[0-3]):[0-5]\d/.test(String(v)) || (timeCol >= 0 && /^\d{1,2}$/.test(String(v)));
+    });
+    if (dated.length && dated.length === detail.length && days.size === dated.length && timeCol < 0 && !(days.size === 1 && hourly && total.length)) {
+        if (manual && (days.size !== 1 || !days.has(manual))) throw new Error('Tanggal pilihan berbeda dari data file. Kosongkan tanggal untuk laporan custom.');
+        return { entries: dated, hourly: false };
+    }
+    // Some overview sheets label the day total with its date above the hourly rows.
+    if (dated.length === 1 && timeCol < 0 && detail.length > 1 && !total.length &&
+        detail.every(row => row === dated[0].row || /^\d{1,2}:\d{2}/.test(String(row[dateCol])))) {
+        if (manual && manual !== dated[0].iso) throw new Error('Tanggal pilihan berbeda dari data file.');
+        return { entries: dated, hourly: false };
+    }
+    const meta = [fileName, ...aoa.slice(0, headerIdx).flat()].join(' ');
+    const dates = meta.match(/(?<!\d)(?:20\d{2}[-/]?\d{2}[-/]?\d{2}|\d{2}[-/]\d{2}[-/]20\d{2})(?!\d)/g) || [];
+    for (const token of dates) {
+        const date = overviewDate(token);
+        if (!date) throw new Error('Tanggal laporan tidak valid.');
+        days.add(date);
+    }
+    if (manual) days.add(overviewDate(manual));
+    if (days.size > 1) throw new Error('Ditemukan beberapa tanggal. Gunakan laporan harian atau custom dengan satu baris per tanggal.');
+    const iso = [...days][0];
+    if (!iso) throw new Error('Tanggal tidak terbaca. Pilih tanggal harian lalu unggah kembali file satu hari.');
+    if (total.length === 1) return { entries: [{row: total[0], iso}], hourly: false };
+    if (!total.length && hourly && detail.length <= 24 && new Set(detail.map(row => row[labelCol])).size === detail.length)
+        return { entries: detail.map(row => ({row, iso})), hourly: true };
+    if (!total.length && detail.length === 1 && (labelCol < 0 || !String(detail[0][labelCol] ?? '').trim() || dated.length))
+        return { entries: [{row: detail[0], iso}], hourly: false };
+    throw new Error('Tidak ada ringkasan harian atau rincian jam yang valid. Periksa sheet overview.');
+}
+
+function sumOverviewHours(records) {
+    const result = {...records[0]};
+    for (const key of POSITIONAL_KEYS) {
+        if (!PCT_FIELDS.has(key)) result[key] = records.reduce((sum, r) => sum + r[key], 0);
+    }
+    const ratio = (value, base = result.pengunjungProduk) => base ? value / base : 0;
+    result.tingkatTanpaMembeli = ratio(result.melihatTanpaMembeli);
+    result.tingkatKeranjang = ratio(result.pengunjungKeranjang);
+    result.konversiDibuat = ratio(result.pembeliDibuat);
+    result.konversiSiapDikirim = ratio(result.pembeliSiapDikirim);
+    result.rasioSiapVsDibuat = ratio(result.pembeliSiapDikirim, result.pembeliDibuat);
+    return result;
+}
+
 /**
  * Parses an uploaded Shopee/Seller Centre Tinjauan Produk (.xlsx / .xls / .csv) file
  * into daily records tagged with the selected store metadata.
  */
-async function parseTinjauanProdukUploadFile(file, store) {
+async function parseTinjauanProdukUploadFile(file, store, dailyDate) {
     const buf = await file.arrayBuffer();
-    const wb = XLSX.read(buf, { type: 'array', cellDates: false });
+    const wb = XLSX.read(buf, { type: 'array', cellDates: false, raw: true });
     const preferredSheet = wb.SheetNames.find((n) => normHeader(n) === 'overview') || wb.SheetNames[0];
     if (!preferredSheet) {
         throw new Error('Workbook kosong / tidak memiliki sheet.');
@@ -239,26 +304,13 @@ async function parseTinjauanProdukUploadFile(file, store) {
         raw: true,
         defval: null,
     });
-    // Find header row (looks for "Tanggal" + "Pengunjung Produk")
-    let headerIdx = -1;
-    let dateCol = 0;
-    for (let r = 0; r < Math.min(25, aoa.length); r++) {
-        const row = aoa[r] || [];
-        const idx = row.findIndex((c) => {
-            const h = normHeader(c);
-            return h === 'tanggal' || h === 'date';
-        });
-        if (idx >= 0 &&
-            row.some((c) => normHeader(c).includes('pengunjung produk'))) {
-            headerIdx = r;
-            dateCol = idx;
-            break;
-        }
-    }
-    if (headerIdx < 0) {
-        throw new Error(`Header "Tanggal" & "Pengunjung Produk" tidak ditemukan pada sheet "${preferredSheet}". Pastikan file berasal dari ekspor Tinjauan Produk Seller Centre.`);
-    }
+    const headerIdx = aoa.slice(0, 25).findIndex(row =>
+        row.some(c => COLUMN_MATCHERS[0][1].test(normHeader(c))));
+    if (headerIdx < 0) throw new Error('Kolom Pengunjung Produk tidak ditemukan. Gunakan ekspor Tinjauan Produk Seller Centre.');
     const headerRow = aoa[headerIdx] || [];
+    if (headerRow.some(c => /^(id produk|nama produk|product id|sku)$/i.test(normHeader(c))))
+        throw new Error('Gunakan laporan overview toko, bukan rincian per produk.');
+    const dateCol = headerRow.findIndex(c => /^(tanggal|date|periode)(\b|$)/.test(normHeader(c)));
     const colMap = {};
     for (let c = 0; c < headerRow.length; c++) {
         const h = normHeader(headerRow[c]);
@@ -272,7 +324,8 @@ async function parseTinjauanProdukUploadFile(file, store) {
         }
     }
     // Fallback to positional columns B..V if header naming varies slightly
-    if (Object.keys(colMap).length < 10 && headerRow.length >= 22) {
+    if (colMap.halamanDilihat === undefined && headerRow.length < 22) throw new Error('Kolom Halaman Produk Dilihat tidak ditemukan.');
+    if (dateCol >= 0 && Object.keys(colMap).length < 10 && headerRow.length >= 22) {
         POSITIONAL_KEYS.forEach((k, idx) => {
             if (colMap[k] === undefined)
                 colMap[k] = dateCol + 1 + idx;
@@ -281,11 +334,8 @@ async function parseTinjauanProdukUploadFile(file, store) {
     const uploadedAt = new Date().toISOString();
     const records = [];
     const monthSet = new Set();
-    for (let r = headerIdx + 1; r < aoa.length; r++) {
-        const row = aoa[r] || [];
-        const iso = parseFlexDateIso(row[dateCol]);
-        if (!iso)
-            continue;
+    const { entries, hourly } = overviewRows(aoa, headerIdx, dateCol, colMap.pengunjungProduk, file.name, dailyDate);
+    for (const { row, iso } of entries) {
         const month = iso.slice(0, 7);
         monthSet.add(month);
         const rec = {
@@ -335,7 +385,8 @@ async function parseTinjauanProdukUploadFile(file, store) {
     }
     records.sort((a, b) => a.date.localeCompare(b.date));
     return {
-        records,
+        records: hourly ? [sumOverviewHours(records)] : records,
+        hourly,
         sheetName: preferredSheet,
         detectedMonths: Array.from(monthSet).sort(),
     };

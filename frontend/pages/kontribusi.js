@@ -19,6 +19,7 @@
       klikPencarian: 'Klik Pencarian'
     };
 
+    var upload = Z.createTinjauanUpload(pg, u0);
     pageShell(pg, 'Kontribusi & Trafik', {
       month: true,
       segs: [{ key: 'daily', label: 'Harian' }, { key: 'monthly', label: 'Antar Bulan' }],
@@ -45,10 +46,12 @@
         bar.appendChild(r.chip);
         bar.appendChild(r.traf);
         bar.appendChild(r.variant);
+        bar.appendChild(r.upBtn);
       }
     });
 
     var r = pg.r;
+    r.notices.parentNode.insertBefore(upload.box, r.notices.nextSibling);
     r.minis = h('dl', { class: 'minis' });
     r.content.appendChild(h('div', { class: 'stack' },
       h('section', { class: 'eq', 'aria-label': 'Ringkasan kontribusi biaya, omzet, dan trafik' },

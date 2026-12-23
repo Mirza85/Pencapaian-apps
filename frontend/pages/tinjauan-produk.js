@@ -18,65 +18,86 @@
       var stores = (Z.DATA && ((Z.DATA.varian && Z.DATA.varian.stores) || (Z.DATA.iklan && Z.DATA.iklan.stores))) || [];
       return { stores: stores.length ? stores : DEFAULT_TP_STORES };
     }
+    Z.createTinjauanUpload = function (pg, u0) {
+      var upBox = h('section', { class: 'panel', hidden: true });
+      var upStoreSel = h('select', { class: 'sel', 'aria-label': 'Toko data tinjauan produk' });
+      var upDate = h('input', { type: 'date', class: 'sel' });
+      var busy = false;
+      var upInput = h('input', { type: 'file', accept: '.xlsx,.xls,.csv', hidden: true });
+      var upDrop = h('div', { class: 'tp-drop', tabindex: '0', role: 'button' },
+        h('b', { text: 'Pilih atau seret file Tinjauan Produk (.xlsx / .csv)' }),
+        h('span', { text: 'Gunakan ekspor Tinjauan Produk dari Seller Centre. Pertahankan nama file asli agar tanggal terbaca.' }));
+      var upStatus = h('div', { class: 'tp-status', hidden: true });
+      upBox.appendChild(h('div', { class: 'p-head' },
+        h('div', null, h('h2', { text: 'Upload File Tinjauan Produk' }),
+          h('p', { class: 'p-sub', text: 'Pilih toko dan unggah laporan harian atau bulanan (custom). Upload ulang akan mengganti data toko pada tanggal yang sama.' }))));
+      var upGrid = h('div', { class: 'ev-grid' },
+        h('label', { class: 'ev-field' }, h('span', { text: 'Data ini untuk toko apa?' }), upStoreSel),
+        h('label', { class: 'ev-field' }, h('span', { text: 'Tanggal harian (jika tidak terdeteksi)' }), upDate),
+        h('div', { class: 'ev-field' }, h('span', { text: 'File Tinjauan Produk' }), upDrop, upInput));
+      upBox.appendChild(upGrid);
+      upBox.appendChild(upStatus);
+
+      function refreshUpStores() {
+        var cur = u0.store && u0.store.startsWith('s:') ? u0.store.slice(2) : upStoreSel.value;
+        clear(upStoreSel);
+        var list = tpStoreSource().stores;
+        upStoreSel.appendChild(h('option', { value: '', text: 'Pilih toko' }));
+        list.forEach(function (s) {
+          upStoreSel.appendChild(h('option', { value: s.id, text: s.name + ' · ' + kanalName(s.kanal) + (s.status ? ' (' + s.status + ')' : ''), selected: s.id === cur }));
+        });
+      }
+      function doUploadFile(file) {
+        if (busy || !file || !window.ZymunoHybrid) return;
+        var stores = tpStoreSource().stores;
+        var st = stores.filter(function (s) { return s.id === upStoreSel.value; })[0];
+        upStatus.hidden = false;
+        if (!st) { upStatus.textContent = 'Pilih toko sebelum upload.'; upInput.value = ''; return; }
+        busy = upStoreSel.disabled = upDate.disabled = true;
+        clear(upStatus).appendChild(h('span', { text: 'Memproses "' + file.name + '" untuk ' + st.name + '...' }));
+        window.ZymunoHybrid.uploadTinjauanFile(file, st, upDate.value).then(function (res) {
+          Z.DATA.tinjauanProduk = res.records;
+          if (res.detectedMonths && res.detectedMonths.length) {
+            var firstM = res.detectedMonths[res.detectedMonths.length - 1];
+            u0.month = firstM;
+            u0.store = 's:' + st.id;
+            upDate.value = '';
+          }
+          clear(upStatus);
+          var note = res.sheetSynced
+            ? 'Berhasil upload ' + res.uploadedCount + ' hari (' + st.name + '). Tersimpan ke Google Drive & sheet Tinjauan Produk (' + res.inserted + ' baru, ' + res.updated + ' diperbarui).'
+            : 'Berhasil baca ' + res.uploadedCount + ' hari (' + st.name + '). Tersimpan di browser.' + (res.syncError ? ' Gagal kirim ke Apps Script: ' + res.syncError : ' Atur Web App URL di Hybrid API agar otomatis tersimpan ke Google Drive & Sheet.');
+          upStatus.appendChild(h('span', { text: note }));
+          if (res.driveFileUrl) upStatus.appendChild(h('a', { href: res.driveFileUrl, target: '_blank', rel: 'noreferrer', text: 'Buka file di Google Drive ↗' }));
+          if (res.uploadedDate) upStatus.appendChild(h('span', { text: 'Tanggal data ' + res.uploadedDate + (res.hourly ? ' (penjumlahan per jam, pengunjung bisa terhitung berulang).' : '.') }));
+          pg.render();
+        }).catch(function (err) {
+          clear(upStatus).appendChild(h('span', { class: 'bad', text: 'Gagal membaca file: ' + (err && err.message ? err.message : String(err)) }));
+        }).finally(function () { busy = upStoreSel.disabled = upDate.disabled = false; upInput.value = ''; });
+      }
+      upDrop.addEventListener('click', function () { upInput.click(); });
+      upDrop.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); upInput.click(); } });
+      upDrop.addEventListener('dragover', function (e) { e.preventDefault(); upDrop.classList.add('drag'); });
+      upDrop.addEventListener('dragleave', function () { upDrop.classList.remove('drag'); });
+      upDrop.addEventListener('drop', function (e) { e.preventDefault(); upDrop.classList.remove('drag'); if (e.dataTransfer.files[0]) doUploadFile(e.dataTransfer.files[0]); });
+      upInput.addEventListener('change', function () { if (upInput.files[0]) doUploadFile(upInput.files[0]); });
+
+      var r = pg.r;
+      r.upBtn = h('button', { type: 'button', class: 'btn', onclick: function () {
+        refreshUpStores();
+        u0.upOpen = upBox.hidden;
+        upBox.hidden = !u0.upOpen;
+      } }, icon('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>'), pg.id === 'tp' ? 'Upload file' : 'Upload tinjauan');
+      r.upBtn.hidden = !!window.ZymunoHybrid?.isReviewerRole?.();
+      return { box: upBox, refresh: refreshUpStores };
+    };
     var u0 = ui('tp');
     if (u0.seg !== 'trafik' && u0.seg !== 'pesanan') u0.seg = 'trafik';
     u0.store = u0.store || 'all';
     u0.upOpen = null;
 
-    var upBox = h('section', { class: 'panel', hidden: true });
-    var upStoreSel = h('select', { class: 'sel', 'aria-label': 'Toko data tinjauan produk' });
-    var upInput = h('input', { type: 'file', accept: '.xlsx,.xls,.csv', hidden: true });
-    var upDrop = h('div', { class: 'tp-drop', tabindex: '0', role: 'button' },
-      h('b', { text: 'Pilih atau seret file Tinjauan Produk (.xlsx / .csv)' }),
-      h('span', { text: 'Format ekspor Seller Centre (sheet overview: Tanggal s/d Tingkat Konversi). Otomatis tersimpan ke Google Drive & sheet Tinjauan Produk bila Web App URL aktif.' }));
-    var upStatus = h('div', { class: 'tp-status', hidden: true });
-    upBox.appendChild(h('div', { class: 'p-head' },
-      h('div', null, h('h2', { text: 'Upload File Tinjauan Produk' }),
-        h('p', { class: 'p-sub', text: 'Pilih toko pemilik data, lalu unggah file bulanan. File akan dibaca otomatis ke grafik & diarsipkan ke Google Drive / sheet Tinjauan Produk.' }))));
-    var upGrid = h('div', { class: 'ev-grid' },
-      h('label', { class: 'ev-field' }, h('span', { text: 'Data ini untuk toko apa?' }), upStoreSel),
-      h('div', { class: 'ev-field' }, h('span', { text: 'File Tinjauan Produk' }), upDrop, upInput));
-    upBox.appendChild(upGrid);
-    upBox.appendChild(upStatus);
-
-    function refreshUpStores() {
-      var cur = upStoreSel.value;
-      clear(upStoreSel);
-      var list = tpStoreSource().stores;
-      list.forEach(function (s) {
-        upStoreSel.appendChild(h('option', { value: s.id, text: s.name + ' · ' + kanalName(s.kanal) + (s.status ? ' (' + s.status + ')' : ''), selected: s.id === cur }));
-      });
-    }
-    function doUploadFile(file) {
-      if (!file || !window.ZymunoHybrid) return;
-      var stores = tpStoreSource().stores;
-      var st = stores.filter(function (s) { return s.id === upStoreSel.value; })[0] || stores[0];
-      upStatus.hidden = false;
-      clear(upStatus).appendChild(h('span', { text: 'Memproses "' + file.name + '" untuk ' + st.name + '...' }));
-      window.ZymunoHybrid.uploadTinjauanFile(file, st).then(function (res) {
-        Z.DATA.tinjauanProduk = res.records;
-        if (res.detectedMonths && res.detectedMonths.length) {
-          var firstM = res.detectedMonths[res.detectedMonths.length - 1];
-          ui('tp').month = firstM;
-        }
-        clear(upStatus);
-        var note = res.sheetSynced
-          ? 'Berhasil upload ' + res.uploadedCount + ' hari (' + st.name + '). Tersimpan ke Google Drive & sheet Tinjauan Produk (' + res.inserted + ' baru, ' + res.updated + ' diperbarui).'
-          : 'Berhasil baca ' + res.uploadedCount + ' hari (' + st.name + '). Tersimpan di browser.' + (res.syncError ? ' Gagal kirim ke Apps Script: ' + res.syncError : ' Atur Web App URL di Hybrid API agar otomatis tersimpan ke Google Drive & Sheet.');
-        upStatus.appendChild(h('span', { text: note }));
-        if (res.driveFileUrl) upStatus.appendChild(h('a', { href: res.driveFileUrl, target: '_blank', rel: 'noreferrer', text: 'Buka file di Google Drive ↗' }));
-        pg.render();
-      }).catch(function (err) {
-        clear(upStatus).appendChild(h('span', { class: 'bad', text: 'Gagal membaca file: ' + (err && err.message ? err.message : String(err)) }));
-      }).finally(function () { upInput.value = ''; });
-    }
-    upDrop.addEventListener('click', function () { upInput.click(); });
-    upDrop.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); upInput.click(); } });
-    upDrop.addEventListener('dragover', function (e) { e.preventDefault(); upDrop.classList.add('drag'); });
-    upDrop.addEventListener('dragleave', function () { upDrop.classList.remove('drag'); });
-    upDrop.addEventListener('drop', function (e) { e.preventDefault(); upDrop.classList.remove('drag'); if (e.dataTransfer.files[0]) doUploadFile(e.dataTransfer.files[0]); });
-    upInput.addEventListener('change', function () { if (upInput.files[0]) doUploadFile(upInput.files[0]); });
-
+    var upload = Z.createTinjauanUpload(pg, u0);
+    var upBox = upload.box;
     pageShell(pg, 'Tinjauan Produk', {
       month: true, basis: false,
       segs: [{ key: 'trafik', label: 'Trafik' }, { key: 'pesanan', label: 'Pesanan' }],
@@ -86,10 +107,6 @@
         r.store = h('select', { class: 'sel', 'aria-label': 'Toko' });
         r.store.addEventListener('change', function (e) { ui('tp').store = e.target.value; pg.render(); });
         r.chip = h('span', { class: 'chip' });
-        r.upBtn = h('button', { type: 'button', class: 'btn', onclick: function () {
-          u0.upOpen = !upBox.hidden ? false : true;
-          upBox.hidden = !u0.upOpen;
-        } }, icon('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>'), 'Upload file');
         bar.appendChild(r.store);
         bar.appendChild(r.chip);
         bar.appendChild(r.upBtn);
@@ -211,9 +228,9 @@
 
     pg.draw = function () { pg.redraws.forEach(function (fn) { fn(); }); };
     pg.render = function () {
-      refreshUpStores();
+      upload.refresh();
       var recs = tpRecords();
-      if (u0.upOpen === null) upBox.hidden = recs.length > 0;
+      if (u0.upOpen === null) upBox.hidden = r.upBtn.hidden || recs.length > 0;
       else upBox.hidden = !u0.upOpen;
 
       var src = tpStoreSource();
