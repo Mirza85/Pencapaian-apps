@@ -159,3 +159,31 @@ test('only isolated reviews with a fresh token may run during order import',asyn
  assert.equal(claim.job.reviewOnly,true);
  assert.equal(await f.obj.manual(),true);
 });
+
+test('product backfill resumes, deduplicates alerts and separates yearly rows',async()=>{
+ const f=fixture(),shop=JSON.parse(f.store.get('shopee:shops'))[0];
+ const now=Date.parse('2026-12-20T00:00:00+07:00')/1000;
+ const row=(n,days,star,replied)=>({item_id:21,comment_id:n,create_time:now-days*86400,
+   rating_star:star,comment_reply:replied?{reply:'ok'}:null});
+ const seen=[];
+ f.context.shopeeShopCall=async(cfg,shop,path,method,p)=>{
+   cfg.meter.requests++;
+   if(path.endsWith('get_order_list'))return {response:{order_list:[]}};
+   const i=Number(p.cursor||0);
+   if(!p.item_id)return {response:{item_comment_list:[row(1,0,1,false)],more:true,next_cursor:String(i+1)}};
+   seen.push(i);
+   return {response:{item_comment_list:[row(1,0,1,false),row(2,10,2,true),row(3,10,5,false),row(4,200,4,true)],
+     more:i<10,next_cursor:String(i+1)}};
+ };
+ const job={id:'1',name:'Test',reviewDays:365};
+ const run=()=>f.context.syncRatings(f.env,{meter:{requests:0}},shop,[shop],job);
+ assert.equal((await run()).continueReviews,true);
+ job.historyOnly=true;
+ assert.equal((await run()).continueReviews,false);
+ assert.deepEqual(seen,Array.from({length:11},(_,i)=>i));
+ const [out]=await f.context.readRatings(f.env);
+ assert.equal(out.progress.done,1);
+ assert.equal(out.alerts,3);
+ assert.equal(out.rows.reduce((n,r)=>n+r.stars[3],0),1);
+ assert.equal(out.rows.reduce((n,r)=>n+r.open,0),2);
+});

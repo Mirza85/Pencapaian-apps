@@ -1023,6 +1023,14 @@ async function handleApi(request, url, env) {
 
   if(path==='/api/shopee/reviews'&&request.method==='GET'){
     if(session.role==='reviewer')return jsonRes({ok:false,error:'Akses terbatas.'},403);
+    if(url.searchParams.get('alerts')==='1'){
+      const shops=await kvGetJson(env,KV_KEYS.SHOPS,[]);
+      const counts=await Promise.all(shops.filter(s=>s.env==='live').map(async s=>{
+        const summary=await kvGetJson(env,reviewKey(s.shop_id)+':summary',null);
+        return summary?.alerts||0;
+      }));
+      return jsonRes({ok:true,count:counts.reduce((n,x)=>n+x,0)});
+    }
     return jsonRes({ok:true,shops:await readRatings(env,url.searchParams.get('shop_id')||'all')});
   }
   if (path === '/api/shopee/auto-sync') {
@@ -3177,7 +3185,7 @@ async function reviewContext(env,id,months){
 }
 function ratingSummary(reviews,orders,start,end,context){
   const byDay={},byOrder=new Map();
-  const day=d=>byDay[d]||=( {date:d,stars:[0,0,0,0,0],issues:{},unanswered:0,flagged:0} );
+  const day=d=>byDay[d]||={date:d,stars:[0,0,0,0,0],issues:{},unanswered:0,open:0,alerts:0,flagged:0};
   for(const r of reviews){
     if(r.date<start||r.date>end) continue;
     const row=day(r.date);
@@ -3191,6 +3199,8 @@ function ratingSummary(reviews,orders,start,end,context){
         if(r.sn&&context.returns.has(r.sn))row.withReturn++;
       }
     }
+    if(!r.replied)row.open++;
+    if(!r.replied||r.star<=2)row.alerts++;
     if(!r.replied&&r.star<=3) row.unanswered++;
     if(r.issue){
       row.issues[r.issue]=(row.issues[r.issue]||0)+1;
@@ -3244,45 +3254,102 @@ async function syncRatings(env,cfg,raw,shops,job){
   const key=reviewKey(job.id),now=Math.floor(Date.now()/1000);
   const date=n=>wibDateFromSec(now-n*86400),start=date(89);
   const state=JSON.parse(await env.ZYMUNO_KV.get(key)||'{"reviews":[],"orders":{}}');
-  const map=new Map(state.reviews.filter(r=>r.date>=start).map(r=>[r.id,r]));
-  let cursor='',limited=false,oldest='',skipped=0;
-  // Older pages may stop at the shop cap. Never infer missing ratings from an empty day.
-  for(let i=0;i<10;i++){
-    const {response:p}=await shopeeShopCall(cfg,shop,'/api/v2/product/get_comment','GET',{page_size:100,cursor});
+  const horizon=job.reviewDays===365?365:90;
+  const floor=date(horizon-1);
+  const months=new Set(Array.from({length:90},(_,i)=>date(i).slice(0,7)));
+  const context=await reviewContext(env,job.id,months);
+  // Keep only compact counters per comment beyond the 90-day order matching window.
+  const older=state.older||={};
+  for(const d of Object.keys(older))if(d<date(364))delete older[d];
+  const map=new Map();
+  function remember(r){
+    if(r.date>=start)map.set(r.id,r);
+    else if(r.date>=date(364))(older[r.date]||={})['c'+r.id]=r.star+(r.replied?10:0);
+  }
+  state.reviews.forEach(remember);
+  let skipped=0;
+  async function page(params){
+    const {response:p}=await shopeeShopCall(cfg,shop,'/api/v2/product/get_comment','GET',{page_size:100,...params});
     const list=p?.item_comment_list??p?.comment_list;
     if(!Array.isArray(list))throw Error('review-format');
+    let oldest='',added=0;
     for(const item of list){
       const star=Number(item.rating_star),t=Number(item.create_time);
       if(!item.comment_id||!Number.isInteger(star)||star<1||star>5||!(t>0&&t<=now+300)){skipped++;continue;}
       const d=wibDateFromSec(t);
       if(!oldest||d<oldest)oldest=d;
-      if(d<start)continue;
+      if(d<floor)continue;
       const id=String(item.comment_id);
-      map.set(id,{id,item:String(item.item_id||''),date:d,sn:String(item.order_sn||''),star,issue:classifyReview(item),
+      if(!map.has(id)&&older[d]?.['c'+id]==null)added++;
+      remember({id,item:String(item.item_id||params.item_id||''),date:d,sn:String(item.order_sn||''),star,issue:classifyReview(item),
         replied:!!(item.comment_reply?.reply||item.reply?.reply)});
     }
-    if(oldest&&oldest<start)break;
-    if(!p.more){limited=i===9&&list.length===100;break;}
-    if(!p.next_cursor||p.next_cursor===cursor){limited=true;break;}
-    cursor=p.next_cursor;
-    limited=i===9;
+    const more=!!p.more&&(!oldest||oldest>=floor);
+    const next=more&&p.next_cursor&&p.next_cursor!==params.cursor?String(p.next_cursor):'';
+    return {next,oldest,added,count:list.length,stalled:more&&!next};
+  }
+  let limited=state.limited||false;
+  // Resume the product cursor without redownloading the shop feed on each batch.
+  if(!job.historyOnly||!state.last||state.last<now-10800||state.horizon!==horizon){
+    let cursor='',oldest='';
+    for(let i=0;i<10;i++){
+      const p=await page({cursor});
+      if(p.oldest&&(!oldest||p.oldest<oldest))oldest=p.oldest;
+      limited=p.stalled||!!p.next||(i===9&&p.count===100&&oldest>=floor);
+      if(!p.next)break;
+      cursor=p.next;
+    }
+    const since=limited?(oldest||date(0)):floor;
+    const overlap=state.since&&state.last>=Date.parse(since+'T00:00:00+07:00')/1000+86400;
+    state.since=limited&&overlap&&state.since<since?state.since:since;
+    state.last=now;
+    state.limited=limited;
+    state.horizon=horizon;
+    state.skipped=skipped;
+  }
+  const coveredSince=state.since<floor?floor:state.since;
+  let scan=state.scan;
+  if(!scan||scan.days!==horizon||scan.run!==(job.reviewRun||0)){
+    scan=state.scan={days:horizon,run:job.reviewRun||0,queue:[],done:[],blocked:[],pages:0};
+  }
+  if(limited){
+    const known=new Set([...scan.queue.map(x=>x.id),...scan.done,...scan.blocked]);
+    const ids=new Set([...map.values()].map(r=>r.item).concat([...context.products.keys()]));
+    for(const id of ids)if(/^[1-9]\d*$/.test(id)&&!known.has(id))scan.queue.push({id});
+  }
+  for(let i=0;i<10&&scan.queue.length;i++){
+    const task=scan.queue[0];
+    try{
+      const p=await page({item_id:task.id,cursor:task.cursor||''});
+      scan.pages++;
+      task.pages=(task.pages||0)+1;
+      task.tries=0;
+      if(p.next&&task.pages<500&&!p.stalled){
+        task.cursor=p.next;
+        continue;
+      }
+      const capped=p.stalled||!!p.next||task.pages===10&&p.count===100&&p.oldest>=floor;
+      (capped?scan.blocked:scan.done).push(task.id);
+      scan.queue.shift();
+    }catch{
+      task.tries=(task.tries||0)+1;
+      if(task.tries>=3){scan.blocked.push(task.id);scan.queue.shift();}
+      break;
+    }
   }
   state.reviews=[...map.values()];
-  const since=limited?(oldest||date(0)):start;
-  const coveredSince=limited&&state.since&&state.last>=Date.parse(since+'T00:00:00+07:00')/1000+86400
-    ?(state.since<start?start:state.since):since;
-  state.since=coveredSince;
-  state.last=now;
-  // Keep raw keys private. The public API only serves the separate rollup.
-  // Backfill once, then revisit pending orders at increasing intervals.
+  const progress={days:horizon,pages:scan.pages,done:scan.done.length,blocked:scan.blocked.length,
+    total:scan.done.length+scan.blocked.length+scan.queue.length,remaining:scan.queue.length};
   const orders=state.orders;
   for(const d of Object.keys(orders))if(d<start)delete orders[d];
   const ages=[0,7,14,21,30,...Array.from({length:89},(_,i)=>i+1)];
-  const dates=[...new Set(ages)].filter(n=>date(n)>=coveredSince);
+  const observed=new Set(state.reviews.map(r=>r.date));
+  const dates=[...new Set(ages)].filter(n=>date(n)>=coveredSince||observed.has(date(n)));
   dates.sort((a,b)=>Number(!!orders[date(a)])-Number(!!orders[date(b)]));
   let incomplete=false;
   for(const n of dates){
-    if(cfg.meter.requests>=25)break;
+    if(cfg.meter.requests>=24)break;
+    if(job.historyOnly&&orders[date(n)])continue;
     const d=date(n),prior=orders[d];
     if(prior&&n>0&&prior.at>=now-(n<=14?23: n<=30?71: 335)*3600&&wibDateFromSec(prior.at)>d)continue;
     const from=Date.parse(d+'T00:00:00+07:00')/1000;
@@ -3305,15 +3372,23 @@ async function syncRatings(env,cfg,raw,shops,job){
       orders[d]={at:now,items:[...items]};
     }catch{incomplete=true;break;}
   }
-  const months=new Set(Array.from({length:90},(_,i)=>date(i).slice(0,7)));
-  const context=await reviewContext(env,job.id,months);
   const rows=ratingSummary(state.reviews,orders,start,date(0),context);
-  const result={rows,at:now,limited:limited&&coveredSince>start,since:coveredSince,skipped,incomplete,unlinked:state.reviews.filter(r=>!r.sn).length};
+  for(const [d,entries] of Object.entries(older)){
+    if(d<floor)continue;
+    const old=Object.values(entries).map(v=>({date:d,star:v%10,replied:v>=10}));
+    if(old.length)rows.push(ratingSummary(old,{},d,d)[0]);
+  }
+  rows.sort((a,b)=>b.date.localeCompare(a.date));
+  const alertRows=rows.filter(r=>r.date>=start);
+  const alerts=alertRows.reduce((n,r)=>n+r.alerts,0);
+  const result={rows,alerts,progress,at:state.last,scannedAt:now,limited:limited&&coveredSince>floor,since:coveredSince,
+    skipped:Math.max(skipped,state.skipped||0),incomplete,unlinked:state.reviews.filter(r=>!r.sn).length};
   const records=rows.map(r=>({id:job.id+'|'+r.date,shop_id:job.id,shop_name:job.name,date:r.date,
     closing:r.closing,completed:r.completed,rated:r.rated,rated_completed:r.ratedDone,
     unanswered:r.unanswered,issues:JSON.stringify(r.issues),coverage:coveredSince,limited:limited||skipped||incomplete||result.unlinked?'partial':'',
     ...Object.fromEntries(r.stars.flatMap((v,i)=>[['b'+(i+1),v],['order_b'+(i+1),r.bands?.[i]]]))}));
-  const changed=records.filter(r=>state.sent?.[r.date]!==JSON.stringify(r));
+  const dirty=records.filter(r=>state.sent?.[r.date]!==JSON.stringify(r));
+  const changed=dirty.slice(0,40);
 
   result.sheet=!changed.length;
   if(changed.length&&env.SHOPEE_SHEET_URL){
@@ -3324,11 +3399,14 @@ async function syncRatings(env,cfg,raw,shops,job){
   }
 
   if(result.sheet&&changed.length){
-    state.sent=Object.fromEntries(records.map(r=>[r.date,JSON.stringify(r)]));
+    state.sent=Object.fromEntries(records.map(r=>[r.date,state.sent?.[r.date]]));
+    for(const r of changed)state.sent[r.date]=JSON.stringify(r);
   }
+  const moreSheets=result.sheet&&dirty.length>changed.length;
+  if(moreSheets)result.sheet=false;
   await env.ZYMUNO_KV.put(key,JSON.stringify(state));
   await env.ZYMUNO_KV.put(key+':summary',JSON.stringify(result));
-  return {rows:state.reviews.length,note:!result.sheet?'Penilaian di KV · SPS tertunda':incomplete?'Closing belum lengkap':'Penilaian tersimpan'};
+  return {continueReviews:!!(progress.remaining||moreSheets),rows:changed.length,note:progress.remaining?'Histori ulasan · '+progress.done+'/'+progress.total+' produk':!result.sheet?'Penilaian di KV · SPS tertunda':incomplete?'Closing belum lengkap':'Penilaian tersimpan'};
 }
 
 async function runScheduledJob(env,cfg,job,shops) {

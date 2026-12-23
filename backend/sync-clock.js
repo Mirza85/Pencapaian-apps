@@ -21,7 +21,7 @@ export class ShopeeClock extends DurableObject {
   async status() {
     const s = await this.storage.get('clock') || initial();
     s.intervals.reviews ??= 3;
-    return { enabled:s.enabled, intervals:s.intervals, history:s.history, heartbeat:s.heartbeat,
+    return { reviewDays:s.reviewDays||90,enabled:s.enabled, intervals:s.intervals, history:s.history, heartbeat:s.heartbeat,
       stats:s.stats, manualUntil:s.manualUntil, busyUntil:s.busyUntil || 0,
       jobs:Object.values(s.jobs).map(({id,name,fn,night,ok,attempts,due,sheet,failed}) =>
         ({id,name,fn,night,ok,attempts,due,sheet:!!sheet,failed})) };
@@ -37,6 +37,11 @@ export class ShopeeClock extends DurableObject {
         s.intervals[fn]=interval;
         for (const j of Object.values(s.jobs)) if (j.fn===fn && !j.night && !j.attempts && !j.sheet) j.due=0;
       }
+    }
+    if([90,365].includes(input.reviewDays)){
+      s.reviewDays=input.reviewDays;
+      s.reviewRun=Date.now();
+      for(const j of Object.values(s.jobs))if(j.fn==='reviews'){j.due=0;j.historyOnly=false;}
     }
     if (input.run && s.enabled) {
       for (const j of Object.values(s.jobs)) {
@@ -77,6 +82,10 @@ export class ShopeeClock extends DurableObject {
           const key=[shop.id,fn,Number(night)].join(':');
           const j=s.jobs[key] ||= {key,id:String(shop.id),fn,night,attempts:0,ok:0,
             due:fn==='reviews'?(manual?now:now+3*minute):night?Date.parse(date(now)+'T01:00:00+07:00'):Math.floor(now/hour)*hour};
+          if(fn==='reviews'&&!j.ratingV2){
+            j.ratingV2=true;
+            if(j.ok)j.due=0;
+          }
           j.name=shop.name;
           if (night && !j.ok && !j.pending && !j.attempts && !j.sheet && now-j.due>=hour)
             j.due+=24*hour;
@@ -99,7 +108,7 @@ export class ShopeeClock extends DurableObject {
     s.busyUntil=now+12*minute;
     j.day=j.pending?.day || j.sheet?.day || date(now-(j.night?24*hour:0));
     await this.storage.put('clock',s);
-    return {token,job:{...j,reviewOnly:s.reviewOnly}};
+    return {token,job:{...j,reviewOnly:s.reviewOnly,reviewDays:s.reviewDays||90,reviewRun:s.reviewRun||0}};
   }
 
   async finish(token,key,result) {
@@ -134,6 +143,10 @@ export class ShopeeClock extends DurableObject {
         const interval=s.intervals[j.fn]*hour;
         j.due=j.night ? Date.parse(date(now)+'T01:00:00+07:00')+24*hour :
           (Math.floor((now+wib)/interval)+1)*interval-wib;
+        if(j.fn==='reviews'){
+          j.historyOnly=!!result.continueReviews;
+          if(j.historyOnly)j.due=now+2*minute;
+        }
       }
     }
     s.history.unshift({at:now,name:j.name,fn:j.fn,night:j.night,rows:result.rows||0,
