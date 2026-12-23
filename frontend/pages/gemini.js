@@ -394,7 +394,7 @@ ATURAN ANALISIS & FORMAT JAWABAN:
   };
   const aiFab=$('#ai-fab');
   if(aiFab)aiFab.onclick=()=>{Z.openAI('chat');};
-  Z.openAI=async function(tab,shop='all',month='',range,sourceMode='full',reviewGoal=30){
+  Z.openAI=async function(tab,shop='all',month='',range,sourceMode='full',reviewGoal=30,forecast=null){
     const hy=window.ZymunoHybrid,token=hy.getSession()?.token;
     if(!token||hy.isReviewerRole())return;
     const id=++generation;
@@ -412,6 +412,8 @@ ATURAN ANALISIS & FORMAT JAWABAN:
     const store=h('select');
     const picker=(title,options)=>h('select',{'aria-label':title},options.map(([value,text])=>h('option',{value,text})));
     const mode=picker('Sumber analisis',[['full','Full Funnel'],['entry','Data Entry'],['traffic','Tinjauan Produk'],['api','API Shopee'],['reviews','Penilaian Shopee']]);
+    if(forecast) mode.value='entry';
+    if(forecast) question.value='Evaluasi estimasi akhir bulan dan gap terhadap target. Hitung kebutuhan harian, prioritaskan tindakan per kanal dan jelaskan risiko berdasarkan aktivitas marketing. Bedakan proyeksi dari aktual.';
     if(sourceMode==='reviews'){mode.value='reviews';question.value=Z.reviewQuestion;}
     const variant=picker('Varian',[['total','Semua varian'],...Object.entries(Z.VAR_NAME)]);
     const trafficShop=picker('Toko ADV',[['all','Semua toko dengan data']]);
@@ -548,6 +550,8 @@ ATURAN ANALISIS & FORMAT JAWABAN:
           }else if(mode.value!=='api'){
             local=Z.funnelBrief({mode:mode.value,start:from.value,end:to.value,today,
               variant:mode.value==='entry'?variant.value:'total',shop:trafficShop.value,activities:data.activities});
+            if(forecast && mode.value==='entry' && from.value===start && to.value===end && variant.value==='total')
+              prompt.push('Proyeksi Data Entry, hanya untuk cakupan kanal yang tercantum',JSON.stringify(forecast));
             prompt.push(JSON.stringify(local.report));
           }
           if(useApi){

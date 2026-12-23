@@ -1299,6 +1299,8 @@
     uploadShopeeMediaFile: uploadShopeeMediaFile,
     getShopeeArchiveFromSheet: getShopeeArchiveFromSheet,
     saveShopeeArchiveToSheet: saveShopeeArchiveToSheet,
+    forecast: (month,basis,targets) => apiJson('/api/forecast?month='+encodeURIComponent(month)+'&basis='+encodeURIComponent(basis),
+      targets ? {method:'POST',body:JSON.stringify(targets)} : {method:'GET'}),
     getMarketingActivities: getMarketingActivities,
     saveMarketingActivity: saveMarketingActivity,
     deleteMarketingActivity: deleteMarketingActivity,

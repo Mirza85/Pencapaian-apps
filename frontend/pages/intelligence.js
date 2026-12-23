@@ -88,6 +88,7 @@
         bar.appendChild(r.periodSel);
         bar.appendChild(r.varSel);
         bar.appendChild(r.shopSel);
+        bar.appendChild(h('a',{class:'btn',href:'#estimasi',text:'Estimasi bulan ↗'}));
       }
     });
 

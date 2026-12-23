@@ -1,0 +1,36 @@
+.fc-nav,.fc-controls,.fc-key,.fc-progress>div:first-child{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.fc-nav{border-bottom:1px solid var(--line);margin-bottom:20px;gap:4px}
+.fc-nav .btn{background:none;border:0;border-radius:0;border-bottom:3px solid transparent;box-shadow:none;color:var(--ink-2);padding:12px 14px}
+.fc-nav .btn[aria-pressed=true]{color:var(--z-highlight,var(--on-bg));border-color:currentColor}
+.fc-nav .btn:hover{background:var(--sunk)}
+.fc-body,.fc-body>*{min-width:0}
+.fc-body .fc-panel{padding:20px;overflow:hidden}
+.fc-panel h2,.fc-panel summary{font-size:17px;font-weight:700;color:var(--ink);margin:0}
+.fc-panel summary{cursor:pointer;font-size:15px}
+.fc-panel>:not(:first-child){margin-top:14px}
+.fc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:12px}
+.fc-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:17px;min-width:0}
+.fc-body>.fc-grid>.fc-card:nth-child(3){background:color-mix(in srgb,var(--z-highlight) 8%,var(--panel));border-color:color-mix(in srgb,var(--z-highlight) 40%,var(--line))}
+.fc-card span,.fc-key,.fc-field,.fc-progress{font-size:13px;color:var(--ink-2);font-weight:600}
+.fc-card strong{display:block;font-size:clamp(20px,2vw,29px);letter-spacing:-.035em;line-height:1.35;margin:6px 0;overflow-wrap:anywhere}
+.fc-card .p-sub{font-size:12px;margin:0}
+.fc-body .fc-table{min-width:100%;width:max-content;font-size:13px;font-variant-numeric:tabular-nums}
+.fc-table :is(td,th){padding:12px;text-align:right;white-space:nowrap}
+.fc-table :is(td,th):first-child{text-align:left;font-weight:600}
+.fc-body svg[viewBox]{width:100%;min-width:550px;display:block}
+.fc-body svg text{fill:var(--ink-2);font-size:13px}
+.fc-key i{border-top:3px solid;width:22px}
+.fc-controls{align-items:flex-end;gap:12px}
+.fc-field{display:grid;gap:6px;flex:1 1 150px;min-width:0}
+.fc-field .sel{min-width:0;width:100%;max-width:none}
+.fc-progress>div:first-child{justify-content:space-between}
+.fc-progress>div+div{background:var(--sunk);border-radius:6px;height:7px;margin-top:6px}
+.fc-progress i{display:block;height:100%;border-radius:6px}
+@media(max-width:650px){
+.fc-nav{flex-wrap:nowrap;overflow:auto}
+.fc-nav .btn{flex:none;padding:9px;font-size:13px}
+.fc-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.fc-card,.fc-body .fc-panel{padding:12px}
+.fc-card strong{font-size:18px}
+.fc-card span{font-size:12px}
+}

@@ -51,7 +51,8 @@ function syncClock(env) {
 
 export default {
   async scheduled(event, env) {
-    await scheduledShopee(env, event.scheduledTime);
+    await Promise.all([scheduledShopee(env,event.scheduledTime),
+      captureForecast(env,event.scheduledTime).catch(()=>console.warn('Forecast snapshot failed'))]);
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -559,6 +560,45 @@ async function handleGemini(request,env) {
   return jsonRes({ok:false,error:'Gunakan AI Center dan Gemini pribadi. Muat ulang halaman.'},410);
 }
 
+// Forecasts use the same Data Entry payload as the dashboard, never Shopee orders.
+async function captureForecast(env,time) {
+  const local=new Date(time+7*3600000);
+  if(local.getUTCHours()!==16 || ![5,35].includes(local.getUTCMinutes()) || !env.SHOPEE_SHEET_URL || !env.ZYMUNO_KV) return;
+  const day=local.getUTCDate(), month=local.toISOString().slice(0,7);
+  if(day===1) return;
+  const key='forecast:v1:'+month;
+  const history=await kvGetJson(env,key,{});
+  if(history[day]) return;
+  const url=new URL(env.SHOPEE_SHEET_URL);
+  if(url.protocol!=='https:' || url.hostname!=='script.google.com') return;
+  const res=await fetch(url.href,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
+    signal:AbortSignal.timeout(25000),body:JSON.stringify({action:'getAllData',apiKey:env.SHOPEE_SHEET_KEY||'',payload:{force:false}})});
+  const data=await res.json();
+  if(!res.ok || !data.ok) throw Error('Data Entry unavailable');
+  await import('../frontend/forecast.js');
+  const record=globalThis.Forecast.snapshot(data,month,day);
+  if(!Object.keys(record).length) return;
+  history[day]={time,record};
+  await env.ZYMUNO_KV.put(key,JSON.stringify(history));
+}
+
+async function forecastApi(request,url,env,session) {
+  const month=url.searchParams.get('month'), basis=url.searchParams.get('basis');
+  if(!/^20\d\d-(0[1-9]|1[0-2])$/.test(month)||!['bersih','kotor'].includes(basis)) return jsonRes({ok:false,error:'Periode tidak valid.'},400);
+  if(session.role==='reviewer') return jsonRes({ok:false,error:'Mode demo.'},403);
+  const key='forecast:targets:'+month+':'+basis;
+  if(request.method==='GET'){
+    const [targets,history]=await Promise.all([kvGetJson(env,key,{}),kvGetJson(env,'forecast:v1:'+month,{})]);
+    return jsonRes({ok:true,targets,history});
+  }
+  if(request.method!=='POST'||session.role!=='admin') return jsonRes({ok:false,error:'Khusus admin.'},403);
+  const targets=await request.json().catch(()=>null);
+  if(!targets||Object.keys(targets).length!==3||!['mp','ak','crm'].every(id=>Number.isSafeInteger(targets[id])&&targets[id]>=0&&targets[id]<=1e14))
+    return jsonRes({ok:false,error:'Isi tiga target dalam rupiah bulat.'},400);
+  await env.ZYMUNO_KV.put(key,JSON.stringify(targets));
+  return jsonRes({ok:true,targets});
+}
+
 async function handleApi(request, url, env) {
   const path = url.pathname;
   if(path==='/api/shopee/gemini'){
@@ -1021,6 +1061,7 @@ async function handleApi(request, url, env) {
     return jsonRes({ ok: false, error: 'Silakan login terlebih dahulu.' }, 401);
   }
 
+  if(path==='/api/forecast') return forecastApi(request,url,env,session);
   if(path==='/api/shopee/coverage'&&request.method==='GET'){
     if(session.role==='reviewer')return jsonRes({ok:false,error:'Akses terbatas.'},403);
     const fn=url.searchParams.get('fn');

@@ -3,89 +3,36 @@
   'use strict';
   var h = Z.h, s = Z.s, clear = Z.clear, f0 = Z.f0, rpFull = Z.rpFull, rpShort = Z.rpShort, pct = Z.pct, state = Z.state, ui = Z.ui, SRC_NAME = Z.SRC_NAME, SRC_COLOR = Z.SRC_COLOR, VAR_NAME = Z.VAR_NAME, VAR_COLOR = Z.VAR_COLOR, MP_CH = Z.MP_CH, srcData = Z.srcData, monthsOf = Z.monthsOf, monthByKey = Z.monthByKey, midx = Z.midx, prevOf = Z.prevOf, monthName = Z.monthName, varsIn = Z.varsIn, rowsOf = Z.rowsOf, sumRows = Z.sumRows, summary = Z.summary, growthOf = Z.growthOf, pageShell = Z.pageShell, setStatus = Z.setStatus, setNotices = Z.setNotices, guard = Z.guard, th = Z.th, money = Z.money, tileEl = Z.tileEl, setTile = Z.setTile, stackBlock = Z.stackBlock, growthLine = Z.growthLine, CH_IDS = Z.CH_IDS, chAvailable = Z.chAvailable, pages = Z.pages, pickStores = Z.pickStores, validStoreKey = Z.validStoreKey, fillStoreSelect = Z.fillStoreSelect, fillChip = Z.fillChip, storeSummary = Z.storeSummary, storeLabelTd = Z.storeLabelTd, adSum = Z.adSum, AD_HINT = Z.AD_HINT, adStyle = Z.adStyle, vrSum = Z.vrSum, swatch = Z.swatch;
 
-  /* ================= Estimasi bulan ini =================
-     Rata-rata harian = total tgl 1 sampai hari data terakhir ÷ jumlah hari data (misal tgl 23: 22 hari).
-     Estimasi bulan ini = rata-rata harian × jumlah hari dalam bulan itu (Oktober: 31). */
-
-  function estimateOf(id, m, seg) {
-    var L = m.lastDay, dim = m.daysInMonth;
-    var rows = rowsOf(id, m, seg).filter(function (x) { return x.d <= L; });
-    var S = sumRows(id, rows, m);
-    var e = { id: id, seg: seg, m: m, L: L, dim: dim, S: S };
-    if (L > 0) {
-      e.avg = { biaya: S.biaya / L, omz: S.omz / L };
-      e.est = { biaya: e.avg.biaya * dim, omz: e.avg.omz * dim };
-      e.cac = e.est.omz > 0 ? e.est.biaya / e.est.omz : null;
-    }
-    return e;
-  }
-  /* rincian biaya yang diestimasi dengan cara yang sama: nilai ÷ hari data × hari dalam bulan */
-  function estField(e, f) {
-    var v = e.S[f];
-    return (e.L > 0 && v != null) ? v / e.L * e.dim : null;
-  }
-  function sumEst(list) {
-    var t = { avg: { biaya: 0, omz: 0 }, est: { biaya: 0, omz: 0 }, S: { biaya: 0, omz: 0 }, n: 0 };
-    list.forEach(function (e) {
-      if (!e || !e.avg) return;
-      t.n++;
-      ['biaya', 'omz'].forEach(function (k) { t.avg[k] += e.avg[k]; t.est[k] += e.est[k]; t.S[k] += e.S[k]; });
-    });
-    t.cac = t.est.omz > 0 ? t.est.biaya / t.est.omz : null;
-    return t;
-  }
-
-  function estCompute() {
-    var newest = null;
-    chAvailable().forEach(function (id) {
-      var m = monthsOf(id)[0];
-      if (m && (!newest || midx(m) > midx(newest))) newest = m;
-    });
-    if (!newest) return null;
-    var E = { key: newest.key, label: newest.label, dim: newest.daysInMonth, first: newest, ch: {}, missing: [] };
-    CH_IDS.forEach(function (id) {
-      var m = srcData(id) ? monthByKey(id, E.key) : null;
-      if (!m) { E.missing.push(id); return; }
-      var e = estimateOf(id, m, 'total');
-      e.parts = id === 'mp' ? ['shopee', 'lazada'] : varsIn(m);
-      e.sub = {};
-      e.parts.forEach(function (p) { e.sub[p] = estimateOf(id, m, p); });
-      E.ch[id] = e;
-    });
-    return E;
-  }
-
-  /* total bulan lalu (penuh) untuk pilihan yang sama, sebagai pembanding estimasi */
-  function estPrevious(sel, ids, E) {
-    var tb = 0, to = 0, label = null;
-    for (var i = 0; i < ids.length; i++) {
-      var e = E.ch[ids[i]], pm = prevOf(ids[i], e.m);
-      if (!pm || pm.lastDay < pm.daysInMonth) return null;
-      var S = summary(ids[i], pm, 'total');
-      tb += S.biaya; to += S.omz; label = monthName(pm);
-    }
-    return { biaya: tb, omz: to, cac: to > 0 ? tb / to : null, label: label };
-  }
-
-  var estPage = (function () {
-    var pg = { id: 'est', nav: 'estimasi', r: {}, redraws: [] };
-    pg.el = h('section', { class: 'page', 'data-page': 'estimasi', hidden: true });
-    pageShell(pg, 'Estimasi', {
-      segLabel: 'Kanal',
-      segs: [{ key: 'total', label: 'Semua' }, { key: 'mp', label: 'Marketplace' }, { key: 'ak', label: 'Akuisisi' }, { key: 'crm', label: 'CRM' }]
-    });
-    var r = pg.r;
-    r.capA = h('div', { class: 'blockcap' });
-    r.capB = h('div', { class: 'blockcap' });
-    r.dyn = h('div', { class: 'stack' });
-    r.content.appendChild(h('div', { class: 'stack' },
-      r.capA,
-      h('section', { class: 'eq', 'aria-label': 'Rata-rata harian: biaya, omzet, dan CAC' }, tileEl(pg, 'ABiaya'), tileEl(pg, 'AOmzet', '÷'), tileEl(pg, 'ACac', '=')),
-      r.capB,
-      h('section', { class: 'eq', 'aria-label': 'Estimasi bulan ini: biaya, omzet, dan CAC' }, tileEl(pg, 'EBiaya', null, true), tileEl(pg, 'EOmzet', '÷', true), tileEl(pg, 'ECac', '=', true)),
-      r.dyn));
-
-    /* bagian bawah: estimasi khusus Marketplace (iklan dan varian per toko), dengan filter toko sendiri */
+  const F=window.Forecast, hy=window.ZymunoHybrid;
+  const pg={id:'est',nav:'estimasi',r:{},redraws:[],draw(){}}, r=pg.r, u=ui('est');
+  const tabs=['Ringkasan','Per kanal','Simulasi','Akurasi','Detail Marketplace'];
+  const note=text=>h('p',{class:'p-sub',text});
+  const button=(text,onclick)=>h('button',{type:'button',class:'btn',text,onclick});
+  const panel=(title,...kids)=>h('section',{class:'panel fc-panel'},h('h2',{text:title}),...kids);
+  const fold=(text,...kids)=>h('details',{class:'panel fc-panel'},h('summary',{text}),...kids);
+  const grid=(...kids)=>h('div',{class:'fc-grid'},...kids);
+  const card=(label,value,desc)=>h('div',{class:'fc-card'},h('span',{text:label}),h('strong',{text:value}),note(desc));
+  const table=(labels,rows)=>h('div',{class:'tscroll'},h('table',{class:'fc-table'},
+    h('thead',null,h('tr',null,labels.map(x=>th(x)))),
+    h('tbody',null,rows.map(row=>h('tr',null,row.map(text=>h('td',{text})))))));
+  const ratio=(a,b)=>b>0?pct(a/b):'—';
+  const cash=n=>Number.isFinite(n)?rpShort(n):'—';
+  const full=n=>Number.isFinite(n)?rpFull(n):'—';
+  const dateKey=(m,d)=>m+'-'+String(d).padStart(2,'0');
+  const num=(name,value,max=1e14,step=1)=>h('input',{type:'number',class:'sel',min:0,max,step,value,required:true,'aria-label':name});
+  const field=(label,input)=>h('label',{class:'fc-field'},label,input);
+  const opts=Object.entries(F.methods).map(([value,text])=>h('option',{value,text}));
+  u.tab=0; u.method='weighted';
+  pg.el=h('section',{class:'page','data-page':'estimasi',hidden:true});
+  pageShell(pg,'Estimasi',{month:true,segLabel:'Kanal',
+    segs:[{key:'total',label:'Semua'},...CH_IDS.map(key=>({key,label:SRC_NAME[key]}))],
+    extra(bar){
+      r.method=h('select',{class:'sel','aria-label':'Metode estimasi',onchange:e=>{u.method=e.target.value;pg.render();}},opts);
+      bar.appendChild(r.method);
+    }});
+  r.nav=h('div',{class:'fc-nav'});
+  r.dyn=h('div',{class:'stack fc-body'});
+  r.content.append(r.nav,r.dyn);
     r.mpSel = h('select', { class: 'sel', 'aria-label': 'Toko untuk estimasi Marketplace' });
     r.mpSel.addEventListener('change', function (e) { ui('est').store = e.target.value; estMarketplace(pg); });
     r.mpChip = h('span', { class: 'chip' });
@@ -93,199 +40,299 @@
     r.mpx = h('section', { class: 'mpx', 'aria-label': 'Estimasi khusus Marketplace', hidden: true },
       h('div', { class: 'mpx-head' },
         h('div', null, h('h2', { text: 'Estimasi khusus Marketplace' }),
-          h('p', { text: 'Iklan dan varian per toko. Bagian ini terpisah dari estimasi semua kanal di atas dan punya filter toko sendiri.' })),
+          h('p', { text: 'Iklan dan varian per toko. Bagian ini memakai filter toko sendiri dan rata-rata bulanan.' })),
         h('div', { class: 'mpx-ctl' }, r.mpSel, r.mpChip)),
       r.mpBody);
     pg.el.appendChild(r.mpx);
 
-    pg.draw = function () {};
-    var renderTop = function () {
-      var ids = chAvailable();
-      if (!ids.length) { guard(pg, CH_IDS, 'Estimasi'); return; }
-      r.error.hidden = true; r.empty.hidden = true; r.content.hidden = false;
-      var E = estCompute();
-      var u = ui('est');
-      r.seg.set(u.seg);
-      var sel = u.seg;
-      var lo = state.basis === 'bersih' ? 'omzet bersih' : 'omzet kotor';
-      r.sub.textContent = E.label + ', estimasi sampai akhir bulan';
 
-      /* kanal yang ikut dihitung */
-      var useIds = (sel === 'total' ? CH_IDS : [sel]).filter(function (id) { return E.ch[id] && E.ch[id].L > 0; });
-      var notes = [];
-      CH_IDS.forEach(function (id) {
-        if (!srcData(id)) notes.push('Data ' + SRC_NAME[id] + ' belum bisa dimuat, jadi belum ikut dihitung.');
-        else if (E.missing.indexOf(id) >= 0) notes.push(SRC_NAME[id] + ' belum punya data untuk ' + E.label + ', jadi belum ikut dihitung.');
-        else if (E.ch[id].L === 0) notes.push(SRC_NAME[id] + ' belum punya penjualan terisi untuk ' + E.label + ', jadi belum ikut dihitung.');
-      });
-      setNotices(pg, notes);
-
-      if (!useIds.length) {
-        r.content.hidden = true; r.empty.hidden = false;
-        r.empty.textContent = 'Belum ada data ' + (sel === 'total' ? '' : SRC_NAME[sel] + ' ') + 'yang terisi untuk ' + E.label + ', jadi belum bisa diestimasi.';
-        setStatus(pg, true, 'Belum ada data untuk diestimasi.');
-        return;
-      }
-      var Ls = useIds.map(function (id) { return E.ch[id].L; });
-      var sameL = Ls.every(function (x) { return x === Ls[0]; });
-      var Lmax = Math.max.apply(null, Ls);
-      var rangeTxt = sameL ? 'tgl 1–' + Ls[0] : 'tgl 1–' + Lmax + ' (tiap kanal sampai hari terakhirnya)';
-      setStatus(pg, Lmax < E.dim,
-        sameL ? 'Berdasarkan ' + Ls[0] + ' hari data (tgl 1–' + Ls[0] + '), dikalikan ' + E.dim + ' hari di bulan ' + monthName(E.first) + '.'
-              : 'Tiap kanal dihitung dari jumlah hari datanya sendiri (' + useIds.map(function (id) { return SRC_NAME[id] + ' ' + E.ch[id].L + ' hari'; }).join(', ') + '), dikalikan ' + E.dim + ' hari.');
-
-      var agg = sumEst(useIds.map(function (id) { return E.ch[id]; }));
-      var prev = estPrevious(sel, useIds, E);
-
-      /* blok A: rata-rata harian */
-      clear(r.capA).appendChild(h('h2', { text: 'Rata-rata harian' }));
-      r.capA.appendChild(h('p', { text: sameL ? 'Total ' + rangeTxt + ' ÷ ' + Ls[0] + ' hari data' : 'Total tiap kanal ÷ jumlah hari datanya, lalu dijumlahkan' }));
-      setTile(pg, 'ABiaya', 'Biaya per hari', rpShort(agg.avg.biaya), rpFull(agg.avg.biaya));
-      setTile(pg, 'AOmzet', 'Omzet per hari (' + lo.replace('omzet ', '') + ')', rpShort(agg.avg.omz), rpFull(agg.avg.omz));
-      setTile(pg, 'ACac', 'CAC', pct(agg.cac), 'Biaya per hari ÷ omzet per hari');
-      var aux = function (el, label, val) { clear(el).appendChild(h('p', { class: 't-aux' }, label + ' ', h('b', { text: val }))); };
-      aux(r.dABiaya, 'Aktual ' + rangeTxt + ':', rpShort(agg.S.biaya));
-      aux(r.dAOmzet, 'Aktual ' + rangeTxt + ':', rpShort(agg.S.omz));
-      aux(r.dACac, 'Aktual ' + rangeTxt + ':', pct(agg.S.omz > 0 ? agg.S.biaya / agg.S.omz : null));
-
-      /* blok B: estimasi bulan ini */
-      clear(r.capB).appendChild(h('h2', { text: 'Estimasi ' + monthName(E.first) }));
-      r.capB.appendChild(h('p', { text: 'Rata-rata harian × ' + E.dim + ' hari' }));
-      setTile(pg, 'EBiaya', 'Estimasi biaya bulan ini', rpShort(agg.est.biaya), rpFull(agg.est.biaya));
-      setTile(pg, 'EOmzet', 'Estimasi omzet bulan ini (' + lo.replace('omzet ', '') + ')', rpShort(agg.est.omz), rpFull(agg.est.omz));
-      setTile(pg, 'ECac', 'Estimasi CAC', pct(agg.cac), 'Estimasi biaya ÷ estimasi omzet');
-      aux(r.dEBiaya, 'Rata-rata harian ' + rpShort(agg.avg.biaya) + ' ×', E.dim + ' hari');
-      aux(r.dEOmzet, 'Rata-rata harian ' + rpShort(agg.avg.omz) + ' ×', E.dim + ' hari');
-      clear(r.dECac).appendChild(h('p', { class: 't-aux', text: 'Rasio ini sama dengan CAC berjalan, karena biaya dan omzet sama-sama dikalikan ' + E.dim + ' hari.' }));
-      var cmp = prev ? {
-        prv: prev, label: prev.label + ' penuh',
-        biaya: growthOf(agg.est.biaya, prev.biaya), omz: growthOf(agg.est.omz, prev.omz),
-        cac: (agg.cac != null && prev.cac != null) ? (agg.cac - prev.cac) * 100 : null
-      } : null;
-      growthLine(r.gEBiaya, cmp, 'biaya');
-      growthLine(r.gEOmzet, cmp, 'omz');
-      growthLine(r.gECac, cmp, 'cac');
-
-      /* bagian bawah */
-      clear(r.dyn);
-      r.dyn.appendChild(estDetailPanel(sel, useIds, E, agg, lo));
-      r.dyn.appendChild(estCostPanel(sel, useIds, E, lo));
-      r.dyn.appendChild(estChannelContrib(sel, E, lo));
-      ['ak', 'crm'].forEach(function (id) {
-        if ((sel === 'total' || sel === id) && E.ch[id] && E.ch[id].L > 0 && E.ch[id].parts.length > 1) r.dyn.appendChild(estVariantContrib(id, E, lo));
-      });
-      r.dyn.appendChild(h('section', { class: 'panel' },
-        h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Cara menghitung' }))),
-        h('p', { class: 'p-sub', text: 'Rata-rata harian = total dari tgl 1 sampai hari data terakhir ÷ jumlah hari data. Hari data adalah hari yang penjualannya sudah terisi, jadi hari berjalan yang belum lengkap tidak ikut. Estimasi bulan ini = rata-rata harian × jumlah hari dalam bulan. Estimasi mengasumsikan sisa hari sama dengan rata-rata sejauh ini.' }),
-        h('p', { class: 'p-note', text: 'Biaya Akuisisi hanya biaya iklan, mengikuti kolom Total Biaya di sheet Akuisisi. Kontribusi dihitung dari angka estimasi, bukan angka aktual.' })));
-    };
-    pg.render = function () { renderTop(); estMarketplace(pg); };
-    pages.estimasi = pg;
-    return pg;
-  })();
-
-  function estRowsFor(sel, useIds, E) {
-    if (sel === 'total') return useIds.map(function (id) { return { name: SRC_NAME[id], color: SRC_COLOR[id], e: E.ch[id] }; });
-    var ch = E.ch[sel];
-    return ch.parts.map(function (p) {
-      return { name: sel === 'mp' ? MP_CH[p] : VAR_NAME[p], color: sel === 'mp' ? null : VAR_COLOR[p], e: ch.sub[p] };
-    }).filter(function (x) { return x.e.L > 0; });
+  const cache=new Map();
+  let lastData;
+  function shared(month,basis){
+    const key=month+basis;
+    if(hy.isReviewerRole()) return {targets:{},history:{},msg:'Demo · target bersama tidak tersedia.'};
+    if(!cache.has(key)){
+      const item={targets:{},history:{},msg:'Memuat target dan riwayat…'};
+      cache.set(key,item);
+      const events=Array.isArray(Z.DATA.aktivitas)?null:hy.getMarketingActivities().catch(()=>null);
+      Promise.all([hy.forecast(month,basis),events]).then(([data])=>Object.assign(item,{targets:data.targets||{},history:data.history||{},ready:true,msg:''}))
+        .catch(()=>{item.msg='Target dan riwayat gagal dimuat.';item.failed=true;})
+        .finally(()=>{if(u.month===month&&state.basis===basis)pg.render();});
+    }
+    return cache.get(key);
   }
 
-  function estDetailPanel(sel, useIds, E, agg, lo) {
-    var rows = estRowsFor(sel, useIds, E);
-    var first = sel === 'total' ? 'Kanal' : (sel === 'mp' ? 'Channel' : 'Varian');
-    var heads = [first, 'Hari data', 'Biaya per hari', 'Omzet per hari', 'Biaya estimasi', 'Omzet estimasi', 'CAC estimasi', 'Porsi biaya', 'Porsi omzet'];
-    var line = function (name, color, e, S, strong) {
-      var sw = null;
-      if (color) { sw = h('i', { class: 'sw' }); sw.style.cssText = 'display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px;background:' + color; }
-      return h('tr', null, h('td', null, sw, name),
-        h('td', { text: e ? String(e.L) : '–' }),
-        h('td', { text: money(S.avg.biaya) }), h('td', { text: money(S.avg.omz) }),
-        h('td', { text: money(S.est.biaya) }), h('td', { text: money(S.est.omz) }),
-        h('td', { text: pct(S.cac) }),
-        h('td', { text: agg.est.biaya > 0 ? pct(S.est.biaya / agg.est.biaya) : '–' }),
-        h('td', { text: agg.est.omz > 0 ? pct(S.est.omz / agg.est.omz) : '–' }));
-    };
-    var body = h('tbody', null, rows.map(function (x) {
-      return line(x.name, x.color, x.e, { avg: x.e.avg, est: x.e.est, cac: x.e.cac });
+  function settings(c){
+    const {shared:db,month,basis}=c;
+    if(db.msg) return h('div',{class:'fc-controls'},note(db.msg),db.failed&&button('Coba lagi',()=>{cache.delete(month+basis);pg.render();}));
+    const inputs=CH_IDS.map(id=>num(SRC_NAME[id],db.targets[id]??''));
+    const admin=hy.isAdminRole();
+    inputs.forEach(el=>el.disabled=!admin);
+    const status=note('');
+    const save=button('Simpan target',async()=>{
+      if(!inputs.every(el=>el.reportValidity())) return;
+      save.disabled=true;
+      try{
+        const targets=Object.fromEntries(CH_IDS.map((id,i)=>[id,+inputs[i].value]));
+        const res=await hy.forecast(month,basis,targets);
+        db.targets=res.targets;db.saved=true;pg.render();
+      }catch(e){status.textContent=e.message;}finally{save.disabled=false;}
+    });
+    const el=fold('Target manajemen · '+month+' · '+basis+(db.saved?' · Tersimpan':''),
+      note(admin?'Isi target omzet dalam rupiah per kanal. Total dihitung otomatis.':'Admin dapat mengatur target bersama per bulan dan basis omzet.'),
+      h('div',{class:'fc-controls'},inputs.map((el,i)=>field(SRC_NAME[CH_IDS[i]],el)),admin&&save),status);
+    if(admin&&!Object.keys(db.targets).length)el.open=true;
+    return el;
+  }
+
+  function chart(c){
+    const {rows,dim,goal,prev,est,month,L}=c;
+    const cumulative=arr=>{let v=0;return [[0,0],...arr.map(x=>[x.d,v+=x.omz])];};
+    const actual=cumulative(rows), old=cumulative(prev.filter(x=>x.d<=dim));
+    const projected=[[L,est.actual.omz]];
+    if(rows.length<L)projected.push([L,est.actual.omz+(L-rows.length)*est.pace.omz]);
+    projected.push([dim,est.end.omz]);
+    const lines=[['Bulan lalu',old,'var(--ink-3)','3 6'],['Target',[[0,0],[dim,goal]],'var(--good)','7 5'],
+      ['Aktual',actual,'var(--z-highlight)',''],['Prediksi',projected,'var(--z-highlight)','7 5']]
+      .filter((v,i)=>i===0?old.length>1:i===1?goal>0:i!==3||rows.length<dim);
+    const values=lines.flatMap(a=>a[1].map(p=>p[1])), max=Math.max(1,...values), min=Math.min(0,...values);
+    const x=d=>90+775*d/dim,y=v=>219-198*(v-min)/(max-min);
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','0 0 900 258');svg.setAttribute('role','img');svg.setAttribute('aria-label','Omzet kumulatif '+month);
+    function draw(tag,attrs,text){
+      const el=document.createElementNS(svg.namespaceURI,tag);
+      Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,v));
+      if(text!=null) el.textContent=text;
+      svg.appendChild(el);return el;
+    }
+    for(let i=0;i<=4;i++){
+      const v=min+(max-min)*i/4;
+      draw('line',{x1:90,x2:865,y1:y(v),y2:y(v),stroke:'var(--line)'});
+      draw('text',{x:79,y:y(v)+4,'text-anchor':'end'},cash(v));
+    }
+    for(const d of [1,7,14,21,dim]) draw('text',{x:x(d),y:244,'text-anchor':'middle'},d);
+    draw('line',{x1:x(L),x2:x(L),y1:16,y2:219,stroke:'var(--line-2)','stroke-dasharray':'4 4'});
+    for(const [,points,color,dash] of lines)draw('polyline',{points:points.map(([d,v])=>x(d)+','+y(v)).join(' '),stroke:color,fill:'none','stroke-width':dash?2:3,'stroke-dasharray':dash});
+    const acts=(Array.isArray(Z.DATA.aktivitas)?Z.DATA.aktivitas:[]).filter(a=>a.startDate?.slice(0,7)===month);
+    for(const [d,v] of actual.slice(1)){
+      const el=draw('circle',{cx:x(d),cy:y(v),r:d===L?5:3,fill:'var(--z-highlight)'});
+      const tip=document.createElementNS(svg.namespaceURI,'title');tip.textContent='Tgl '+d+' · '+full(v);el.append(tip);
+    }
+    const events=acts.map(a=>{
+      const d=+a.startDate.slice(-2);
+      draw('circle',{cx:x(d),cy:10,r:4,fill:'var(--c-mp)'});
+      return h('span',{class:'chip',text:d+' · '+a.activityType});
+    });
+    return panel('Omzet kumulatif',h('div',{class:'fc-controls'},lines.map(([name,,color,dash])=>
+      h('span',{class:'fc-key'},h('i',{style:'border-color:'+color+';border-top-style:'+(dash?'dashed':'solid')}),name))),
+      h('div',{class:'tscroll'},svg),events.length?h('div',{class:'fc-controls'},events):null);
+  }
+
+  function summaryView(c){
+    const {est,dim,L,rows,goal,remaining,limit,month,prev,ids,method,basis}=c;
+    const {actual:a,end:e,pace:p}=est;
+    const gap=goal==null?null:goal-e.omz;
+    const days=dim-rows.length, missing=limit-rows.length;
+    const need=goal==null?null:Math.max(0,goal-a.omz-p.omz*missing);
+    const daily=need==null||!remaining?null:need/remaining;
+    const periods=[['Aktual · '+rows.length+' hari',a,rows.length]];
+    if(missing) periods.push(['Belum lengkap · '+missing+' hari',F.scale(p,missing),missing]);
+    if(remaining)periods.push(['Sisa '+(limit+1)+'–'+dim,F.scale(p,remaining),remaining]);
+    periods.push(['Sebulan · '+dim+' hari',e,dim]);
+    const metrics=[['Omzet',v=>full(v.omz)],['Biaya',v=>full(v.biaya)],['Rasio biaya',v=>ratio(v.biaya,v.omz)],
+      ['Closing',v=>f0(Math.round(v.clo))],['Omzet per closing',v=>v.clo>0?full(v.omz/v.clo):'—'],['Omzet per hari',(v,n)=>full(v.omz/n)]];
+    const progress=(label,v,color)=>h('div',{class:'fc-progress'},h('div',null,label,h('b',{text:pct(v)})),
+      h('div',null,h('i',{style:'background:'+color+';width:'+Math.min(100,Math.max(0,v*100))+'%'})));
+    const comparable=prev.filter(t=>rows.some(r=>r.d===t.d));
+    const prevTotal=F.sum(comparable).omz;
+    const current=F.sum(rows.filter(t=>comparable.some(r=>r.d===t.d))).omz;
+    const perKanal=Object.fromEntries(ids.map(id=>{
+      const v=perChannel(c,id);
+      return [id,{target:c.shared.targets[id]??null,aktual:v.actual.omz,proyeksi:v.end.omz,perHari:v.pace.omz}];
     }));
-    var foot = h('tfoot', null, line('Total', null, null, agg));
-    var Lall = rows.map(function (x) { return x.e.L; });
-    if (Lall.every(function (v) { return v === Lall[0]; })) foot.querySelector('td:nth-child(2)').textContent = String(Lall[0]);
-    var sub = sel === 'total' ? 'Porsi adalah kontribusi tiap kanal terhadap total estimasi.' : 'Porsi adalah kontribusi terhadap total estimasi ' + SRC_NAME[sel] + '.';
-    return h('section', { class: 'panel' },
-      h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Rincian estimasi' }), h('p', { class: 'p-sub', text: sub }))),
-      h('div', { class: 'tscroll' }, h('table', { class: 'narrow wide' }, h('thead', null, h('tr', null, heads.map(function (t) { return th(t); }))), body, foot)));
+    const ai=button('Analisis di AI Center ↗',()=>Z.openAI('chat','all',month,[month+'-01',dateKey(month,L)],'entry',30,
+      {month,basis,kanal:ids,perKanal,metode:F.methods[method],rentang:c.range,hariAktual:rows.map(r=>r.d),target:goal,aktual:a,
+        proyeksiSebulan:e,sisaHari:remaining,estimasiSisa:F.scale(p,remaining),kebutuhanHarian:daily,selisihTarget:gap}));
+    r.dyn.append(grid(card('Omzet aktual',cash(a.omz),rows.length+' hari · '+ratio(a.omz,goal)+' target'),
+      card('Sisa '+remaining+' hari',cash(p.omz*remaining),remaining?'Tanggal '+(limit+1)+'–'+dim:'Periode selesai'),
+      card(days?'Prediksi akhir bulan':'Realisasi akhir bulan',cash(e.omz),ratio(e.omz,goal)+' target'),
+      card(gap==null?'Target bulan ini':gap>0?'Kurang dari target':gap===0?'Target tercapai':'Di atas target',gap==null?'Belum diatur':cash(Math.abs(gap)),goal==null?'Atur per kanal':'Target '+cash(goal))),
+      settings(c));
+    if(missing)r.dyn.append(note('Proyeksi sebulan sudah mencakup '+full(missing*p.omz)+' untuk '+missing+' hari yang belum lengkap.'));
+    if(goal>0)r.dyn.append(panel('Pencapaian target',progress('Aktual',a.omz/goal,'var(--c-mp)'),progress('Waktu berlalu',limit/dim,'var(--ink-3)'),progress('Akhir bulan',e.omz/goal,'var(--z-highlight)')));
+    r.dyn.append(chart(c),panel('Aktual dan proyeksi',
+      table(['Indikator',...periods.map(a=>a[0])],metrics.map(([name,fn])=>[name,...periods.map(([,v,n])=>fn(v,n))])),
+      note(comparable.length?'Bulan lalu pada '+comparable.length+' tanggal yang sama · '+full(prevTotal)+' · perubahan '+ratio(current-prevTotal,prevTotal):'Belum ada periode pembanding yang setara.')));
+    if(remaining)r.dyn.append(panel('Kebutuhan untuk mencapai target',grid(
+      card('Sisa target',cash(need),missing?'Sesudah estimasi hari yang belum lengkap':'Setelah omzet aktual'),
+      card('Dibutuhkan per hari',cash(daily),remaining+' hari tersisa'),
+      card('Prediksi per hari',cash(p.omz),F.methods[method]),
+      card('Tambahan per hari',daily==null?'—':cash(Math.max(0,daily-p.omz)),daily==null?'Target belum tersedia':ratio(Math.max(0,daily-p.omz),p.omz)+' dari prediksi')),
+      channelTable(c)));
+    r.dyn.append(h('div',{class:'fc-controls'},!hy.isReviewerRole()&&ai,h('a',{class:'btn',href:'#intelligence',text:'Marketing Intelligence ↗'})));
   }
-
-  /* rincian jenis biaya (iklan, platform, non iklan, marketing CRM) */
-  function estCostPanel(sel, useIds, E, lo) {
-    var rows = estRowsFor(sel, useIds, E);
-    var inc = Z.DATA.akuisisi ? Z.DATA.akuisisi.includesNonIklan : false;
-    var heads = ['', 'Biaya iklan', 'Biaya platform', 'Non iklan / subsidi ongkir', 'Biaya marketing CRM', 'Total biaya'];
-    heads[0] = sel === 'total' ? 'Kanal' : (sel === 'mp' ? 'Channel' : 'Varian');
-    var cellOf = function (e, f) {
-      var v = estField(e, f);
-      return h('td', { text: v == null ? '–' : money(v), class: v == null ? 'muted' : null });
-    };
-    var line = function (x) {
-      var e = x.e, id = e.id;
-      var sw = null;
-      if (x.color) { sw = h('i', { class: 'sw' }); sw.style.cssText = 'display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px;background:' + x.color; }
-      var noOpt = function () { return h('td', { text: '–', class: 'muted' }); };
-      return h('tr', null, h('td', null, sw, x.name),
-        id === 'crm' ? noOpt() : cellOf(e, 'iklan'),
-        id === 'mp' ? cellOf(e, 'platform') : noOpt(),
-        id === 'crm' ? noOpt() : (function () {
-          var c = cellOf(e, 'nonIklan');
-          if (id === 'ak' && !inc && estField(e, 'nonIklan') != null) c.appendChild(h('small', { text: 'di luar total' }));
-          return c;
-        })(),
-        id === 'crm' ? cellOf(e, 'biaya') : noOpt(),
-        h('td', { text: money(e.est.biaya) }));
-    };
-    var mpNoBreak = rows.some(function (x) { return x.e.id === 'mp' && !x.e.m.breakdown; });
-    return h('section', { class: 'panel' },
-      h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Rincian biaya estimasi' }), h('p', { class: 'p-sub', text: 'Tiap jenis biaya diestimasi dengan cara yang sama.' + (mpNoBreak ? ' Rincian Marketplace belum ada di sheet untuk bulan ini.' : '') }))),
-      h('div', { class: 'tscroll' }, h('table', { class: 'narrow wide' }, h('thead', null, h('tr', null, heads.map(function (t) { return th(t); }))), h('tbody', null, rows.map(line)))));
+  function perChannel(c,id,part='total'){
+    const a=F.series(Z.DATA,id,c.month,c.basis==='bersih',part);
+    const rows=a.filter(x=>c.rows.some(t=>t.d===x.d));
+    if(rows.length!==c.rows.length) return null;
+    return F.predict(rows,c.dim,c.method,c.range);
   }
-
-  function estChannelContrib(sel, E, lo) {
-    var ids = CH_IDS.filter(function (id) { return E.ch[id] && E.ch[id].L > 0; });
-    var tot = sumEst(ids.map(function (id) { return E.ch[id]; }));
-    var parts = function (k, total) {
-      return ids.map(function (id) {
-        var v = E.ch[id].est[k];
-        return { name: SRC_NAME[id], value: v, text: rpShort(v), sub: total > 0 ? pct(v / total) : '–', color: SRC_COLOR[id], on: sel === id };
+  function channelTable(c){
+    return table(['Kanal','Target','Aktual','Proyeksi','Prediksi/hari','Perlu/hari','Tambahan/hari'],
+      c.ids.map(id=>{
+        const v=perChannel(c,id),target=c.shared.targets[id];
+        const need=c.remaining&&target!=null?Math.max(0,(target-v.actual.omz-v.pace.omz*(c.limit-c.rows.length))/c.remaining):null;
+        return [SRC_NAME[id],cash(target),cash(v.actual.omz),cash(v.end.omz),cash(v.pace.omz),cash(need),need==null?'—':cash(Math.max(0,need-v.pace.omz))];
+      }));
+  }
+  function channelView(c){
+    r.dyn.append(panel('Pencapaian per kanal',channelTable(c)),settings(c));
+    const costs=[];
+    for(const id of c.ids){
+      const m=monthByKey(id,c.month),v=perChannel(c,id);
+      const parts=id==='mp'?Z.DATA.marketplace.channels.filter(k=>k!=='total'):varsIn(m);
+      const lines=parts.map(k=>{
+        const p=perChannel(c,id,k);
+        const name=(id==='mp'?MP_CH[k]:VAR_NAME[k])||k;
+        return p?[name,cash(p.actual.omz),cash(p.pace.omz*c.remaining),cash(p.end.omz),ratio(p.end.omz,v.end.omz),cash(p.end.biaya),ratio(p.end.biaya,p.end.omz)]:[name,'Data kurang','—','—','—','—','—'];
       });
-    };
-    return h('section', { class: 'panel' },
-      h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Kontribusi per kanal' }),
-        h('p', { class: 'p-sub', text: 'Porsi tiap kanal dari estimasi total biaya dan total ' + lo + ' semua kanal.' }))),
-      h('div', { class: 'grid2' },
-        h('div', { class: 'contrib' }, stackBlock('Kontribusi omzet', parts('omz', tot.est.omz))),
-        h('div', { class: 'contrib' }, stackBlock('Kontribusi biaya', parts('biaya', tot.est.biaya)))));
+      r.dyn.append(fold(SRC_NAME[id]+' · '+cash(v.end.omz)+' · '+ratio(v.end.omz,c.est.end.omz)+' omzet terpilih',
+        table(['Segmen','Aktual','Sisa hari','Sebulan','Porsi','Biaya','Rasio biaya'],lines)));
+      const split=id==='ak'||(id==='mp'&&m.breakdown);
+      costs.push([SRC_NAME[id],split?cash(v.end.iklan):'—',id==='mp'&&split?cash(v.end.platform):'—',split?cash(v.end.nonIklan):'—',cash(v.end.biaya)]);
+    }
+    r.dyn.append(fold('Rincian proyeksi biaya',table(['Kanal','Iklan','Platform','Noniklan','Total'],costs),note('Total Akuisisi mengikuti kolom biaya Data Entry. Biaya noniklan ditampilkan terpisah.')));
   }
 
-  function estVariantContrib(id, E, lo) {
-    var ch = E.ch[id];
-    var parts = ch.parts.filter(function (p) { return ch.sub[p].L > 0; });
-    var tot = sumEst(parts.map(function (p) { return ch.sub[p]; }));
-    var mk = function (k, total) {
-      return parts.map(function (p) {
-        var v = ch.sub[p].est[k];
-        return { name: VAR_NAME[p], value: v, text: rpShort(v), sub: total > 0 ? pct(v / total) : '–', color: VAR_COLOR[p] };
-      });
-    };
-    return h('section', { class: 'panel' },
-      h('div', { class: 'p-head' }, h('div', null, h('h2', { text: 'Kontribusi per varian, ' + SRC_NAME[id] }),
-        h('p', { class: 'p-sub', text: 'Porsi tiap varian dari estimasi total ' + SRC_NAME[id] + '.' }))),
-      h('div', { class: 'grid2' },
-        h('div', { class: 'contrib' }, stackBlock('Kontribusi omzet', mk('omz', tot.est.omz))),
-        h('div', { class: 'contrib' }, stackBlock('Kontribusi biaya', mk('biaya', tot.est.biaya)))));
+  function simulator(c){
+    const {est,remaining:n,goal,rows,limit}=c;
+    if(!n){r.dyn.append(panel('Periode selesai',note('Pilih bulan berjalan untuk menyimulasikan sisa hari.')));return;}
+    const base=est.actual.omz+(limit-rows.length)*est.pace.omz;
+    const cases=F.scenarios(rows,est.pace.omz);
+    const line=(name,pace)=>[name,full(pace),full(base+n*pace),ratio(base+n*pace,goal)];
+    const lines=cases.map((v,i)=>line(['Pesimistis','Moderat','Optimistis'][i],v));
+    if(goal>0)lines.push(line('Mencapai target',Math.max(0,(goal-base)/n)));
+    r.dyn.append(panel('Skenario '+n+' hari tersisa',table(['Skenario','Omzet per hari','Akhir bulan','Pencapaian'],lines),
+      note('Moderat mengikuti metode terpilih. Batas bawah dan atas memakai persentil 25 dan 75 omzet harian bulan ini, dibatasi agar mengapit proyeksi moderat. Ini bukan interval kepercayaan.')));
+    const p=est.pace;
+    const budget=num('Budget iklan per hari',Math.max(0,Math.round(p.iklan)));
+    const rate=num('Rasio biaya',p.omz>0?+(100*p.biaya/p.omz).toFixed(2):0,1000,.01);
+    const aov=num('AOV',p.clo>0?Math.max(0,Math.round(p.omz/p.clo)):0);
+    const traffic=num('Pengunjung per hari',''),cr=num('Konversi','',100,.01),crm=num('Closing CRM',0);
+    const others=num('Closing lain',0);
+    if(!c.ids.includes('mp')){traffic.value=cr.value=0;traffic.disabled=cr.disabled=true;}
+    crm.disabled=!c.ids.includes('crm');
+    others.disabled=!c.ids.includes('ak');
+    const out=h('div'),out2=h('div');
+    function update(){
+      const cost=+budget.value+Math.max(0,p.biaya-p.iklan);
+      const amount=rate.value>0&&budget.checkValidity()&&rate.checkValidity()?cost*100/rate.value:null;
+      clear(out).append(grid(card('Biaya per hari',cash(cost),'Termasuk biaya lain tetap'),
+        card('Omzet yang dibutuhkan',cash(amount),'Per hari sesuai rasio'),card('Akhir bulan',amount==null?'—':cash(base+amount*n),n+' hari simulasi')));
+      const valid=[traffic,cr,crm,aov,others].every(x=>x.checkValidity());
+      const closing=traffic.value*cr.value/100+(+crm.value)+(+others.value);
+      clear(out2).append(grid(card('Closing per hari',valid?f0(closing):'—','Semua kanal simulasi'),
+        card('Omzet per hari',valid?cash(closing*aov.value):'—','Closing × AOV'),
+        card('Akhir bulan',valid?cash(base+closing*aov.value*n):'—','Dengan asumsi input tetap')));
+    }
+    for(const input of [budget,rate,traffic,cr,crm,aov,others])input.addEventListener('input',update);
+    update();
+    r.dyn.append(panel('Simulasi anggaran',note('Perubahan hanya untuk simulasi. Rasio biaya menentukan kebutuhan omzet, bukan jaminan hasil iklan.'),
+      h('div',{class:'fc-controls'},field('Budget iklan/hari (Rp)',budget),field('Rasio biaya (%)',rate)),out),
+      panel('Simulasi trafik dan closing',note('Model terpisah dari anggaran. Isi nol untuk kanal di luar pilihan. Gunakan trafik dan konversi dengan cakupan toko yang sama.'),
+      h('div',{class:'fc-controls'},field('Pengunjung MP/hari',traffic),field('Konversi MP (%)',cr),field('Closing CRM/hari',crm),field('Closing Akuisisi/hari',others),field('AOV (Rp)',aov)),out2),
+      button('Atur ulang simulasi',()=>pg.render()));
   }
 
+  function accuracy(c){
+    const {shared:db,dim,rows,basis}=c;
+    const keys=Object.keys(F.methods).filter(k=>k!=='custom');
+    const final=rows.length===dim?c.est.actual.omz:null;
+    const records=Object.entries(db.history).map(([day,h])=>[day,h.record[basis+'-'+u.seg]]).filter(([,x])=>x);
+    const error=v=>final>0?ratio(Math.abs(v-final),final):'—';
+    const heading=['Tanggal','Hari data',...keys.map(k=>F.methods[k])];
+    const display=entries=>table(heading,entries.map(([day,x])=>[day,x.count+' · s.d. '+x.through,...keys.map(k=>cash(x.estimates[k])+' · '+error(x.estimates[k]))]));
+    r.dyn.append(panel('Riwayat prediksi',note(db.msg||'Dicatat otomatis pukul 16.05 WIB mulai hari kedua jika sumber tersedia. Angka diikuti galat absolut terhadap realisasi bulan penuh.'),
+      note(final==null?'Menunggu data lengkap sampai akhir bulan.':'Realisasi '+full(final)),
+      records.length?display(records):note('Belum ada prediksi tersimpan untuk pilihan ini.')));
+    const tests=[];
+    for(const d of [7,14,21,dim-3]){
+      const sample=rows.filter(x=>x.d<=d);
+      if(sample.length<d || d>=dim)continue;
+      const estimates={};
+      keys.forEach(k=>estimates[k]=F.predict(sample,dim,k).end.omz);
+      tests.push([d,{count:d,through:d,estimates}]);
+    }
+    const source=records.length?records:tests;
+    if(final>0 && source.length){
+      const ranking=keys.map(k=>[F.methods[k],source.reduce((s,[,x])=>s+Math.abs(x.estimates[k]-final)/final,0)/source.length]).sort((a,b)=>a[1]-b[1]);
+      r.dyn.append(panel('Perbandingan metode',note('Rata-rata galat absolut dari '+source.length+(records.length?' catatan tersimpan':' uji historis')+'. Semakin kecil semakin baik.'),
+        table(['Metode','Galat rata-rata'],ranking.map(([k,v])=>[k,pct(v)]))));
+    }
+    r.dyn.append(panel('Uji historis',note('Dihitung ulang dari data saat ini hingga tanggal uji. Koreksi data setelah tanggal tersebut dapat memengaruhi hasil.'),
+      tests.length?display(tests):note('Perlu setidaknya tujuh hari lengkap.')));
+  }
+  pg.render=function(){
+    if(!chAvailable().length){guard(pg,CH_IDS,'Estimasi');return;}
+    if(lastData!==Z.DATA){cache.clear();lastData=Z.DATA;}
+    const today=new Date(Date.now()+7*3600000).toISOString().slice(0,10), current=today.slice(0,7);
+    const months=Array.from(new Map(CH_IDS.flatMap(monthsOf).filter(m=>m.key<=current).map(m=>[m.key,m])).values()).sort((a,b)=>b.key.localeCompare(a.key));
+    if(!months.length){r.empty.hidden=false;r.content.hidden=true;r.empty.textContent='Belum ada data sampai bulan ini.';return;}
+    const m=months.find(x=>x.key===u.month)||months[0], month=u.month=m.key, dim=m.daysInMonth;
+    const limit=month===current?Number(today.slice(-2))-1:dim;
+    const basis=state.basis==='bersih'?'bersih':'kotor';
+    const ids=u.seg==='total'?CH_IDS:[u.seg];
+    Z.fillMonths(r.month,months,month);r.seg.set(u.seg);
+    r.error.hidden=r.empty.hidden=r.mpx.hidden=true;r.content.hidden=false;
+    clear(r.nav);clear(r.dyn);
+    tabs.forEach((text,i)=>{
+      const b=button(text,()=>{u.tab=i;pg.render();});
+      b.setAttribute('aria-pressed',String(u.tab===i));r.nav.appendChild(b);
+    });
+    r.method.disabled=u.tab===3||u.tab===4;
+    setNotices(pg,[]);
+    r.sub.textContent=m.label+' · Data Entry · omzet '+basis;
+    if(u.tab===4){
+      setStatus(pg,false,'Filter toko sendiri · rata-rata bulanan · omzet iklan dan varian terpisah dari KPI.');
+      estMarketplace(pg);
+      if(r.mpx.hidden)r.dyn.append(note('Belum ada data iklan atau varian.'));
+      return;
+    }
+    const series=key=>ids.map(id=>F.series(Z.DATA,id,key,basis==='bersih'));
+    const lists=series(month),rows=F.align(lists,limit);
+    const warnings=[];
+    const L=rows.at(-1)?.d||0;
+    if(rows.length<limit){
+      const absent=Array.from({length:limit},(_,i)=>i+1).filter(d=>!rows.some(x=>x.d===d));
+      warnings.push('Belum lengkap pada tanggal '+absent.join(', ')+'. '+ids.map((id,i)=>SRC_NAME[id]+' s.d. '+(lists[i].filter(v=>v.d<=limit).at(-1)?.d||'—')).join(' · ')+'. Hari kosong diproyeksikan terpisah.');
+    }
+    setNotices(pg,warnings);
+    setStatus(pg,!!warnings.length,rows.length+' hari data bersama · '+(dim-limit)+' hari tersisa'+(dim>limit?' ('+(limit+1)+'–'+dim+' '+monthName(m)+')':''));
+    const db=shared(month,basis);
+    if(!L){
+      r.dyn.append(panel('Belum ada hari lengkap',note('Coba pilih satu kanal atau bulan sebelumnya. Hari berjalan belum dihitung sebagai aktual.')),settings({shared:db,month,basis}));
+      return;
+    }
+    if(u.rangeMonth!==month){u.rangeMonth=month;u.from=1;u.to=L;}
+    const range=[u.from,u.to];
+    if(u.method==='custom'&&u.tab!==3){
+      const inputs=range.map((day,i)=>h('input',{type:'date',class:'sel',min:month+'-01',max:dateKey(month,L),value:dateKey(month,day),
+        onchange:e=>{if(e.target.value&&e.target.checkValidity()){u[i?'to':'from']=+e.target.value.slice(-2);pg.render();}}}));
+      r.dyn.append(h('div',{class:'fc-controls'},field('Rata-rata dari',inputs[0]),field('Sampai',inputs[1])));
+    }
+    const method=u.tab===3?'month':u.method;
+    const est=F.predict(rows,dim,method,range);
+    if(!est){r.dyn.append(note('Pilih rentang berurutan yang memuat hari lengkap.'));return;}
+    const prevMonth=new Date(Date.UTC(+month.slice(0,4),+month.slice(5)-2,1)).toISOString().slice(0,7);
+    const prev=F.align(series(prevMonth),31);
+    const goal=ids.every(id=>Number.isFinite(db.targets[id]))?ids.reduce((s,id)=>s+db.targets[id],0):null;
+    const c={shared:db,limit,L,rows,prev,dim,month,basis,ids,est,remaining:dim-limit,method,range:method==='custom'?range:null,goal};
+    [summaryView,channelView,simulator,accuracy][u.tab](c);
+    if(u.tab!==3)r.dyn.append(fold('Cara menghitung',note('Aktual memakai tanggal yang tersedia di seluruh kanal terpilih sampai kemarin WIB. Baris bernilai nol tetap ikut jika tersedia. Tanggal yang hilang diestimasi dengan laju yang sama seperti sisa bulan.'),
+      note('Berbobot memakai 50% rata-rata 7 hari terbaru, 30% untuk 7 hari sebelumnya dan 20% untuk hari lebih awal. Bobot kelompok tanpa data dibagi proporsional. Rentang khusus hanya mengubah laju prediksi.'),
+      note('Rasio biaya = biaya ÷ omzet. Omzet bersih Marketplace sudah dikurangi retur. CRM memakai omzet yang dilaporkan.')));
+  };
+  pages.estimasi=pg;
 
   /* ================= Estimasi khusus Marketplace: iklan dan varian per toko =================
      Cara hitungnya sama dengan bagian atas: total tgl 1 sampai hari data terakhir ÷ jumlah hari data × hari dalam bulan. */
@@ -299,7 +346,8 @@
   }
   /* bulan yang diestimasi dan faktor pengalinya; null kalau belum ada penjualan terisi */
   function estFactor(m) {
-    var L = m.lastDay, dim = m.daysInMonth;
+    const today=new Date(Date.now()+7*3600000).toISOString().slice(0,10);
+    var L = Math.min(m.lastDay,m.key===today.slice(0,7)?Number(today.slice(-2))-1:m.daysInMonth), dim = m.daysInMonth;
     return L > 0 ? { L: L, dim: dim, k: dim / L, full: L >= dim } : null;
   }
   function estRange(F) { return 'tgl 1–' + F.L; }
@@ -329,7 +377,7 @@
   function estAdBlock(pg, src, sel, u) {
     var r = pg.r, wrap = h('div', { class: 'stack' });
     if (!src) { wrap.appendChild(estMsg('Data iklan belum bisa dimuat: ' + (Z.DATA.errors.iklan || 'data kosong') + '. Estimasi iklan belum bisa dihitung.')); return wrap; }
-    var m = src.months[0];
+    var m = src.months.find(x=>x.key===u.month);
     if (!m) { wrap.appendChild(estMsg('Belum ada data iklan di spreadsheet, jadi estimasi iklan belum bisa dihitung.')); return wrap; }
     var F = estFactor(m);
     var has = sel.some(function (s) { return (m.stores[s.id] || []).length > 0; });
@@ -339,7 +387,7 @@
       return wrap;
     }
     var st = adStyle(src), T = src.types.length;
-    var S = adSum(src, m, sel, -1), k = F.k;
+    var S = adSum(src, m, sel, -1, F.L), k = F.k;
     var est = { biaya: S.biaya * k, omz: S.omz * k };
     est.cac = est.omz > 0 ? est.biaya / est.omz : null;
     var pm = estPrevFull('ik', m), prv = null;
@@ -354,11 +402,11 @@
     } : null;
 
     wrap.appendChild(estCaption('Estimasi iklan ' + monthName(m), F.full ? 'Bulan sudah terisi penuh, jadi estimasi sama dengan angka sebenarnya' : 'Total ' + estRange(F) + ' ÷ ' + F.L + ' hari × ' + F.dim + ' hari'));
-    wrap.appendChild(h('section', { class: 'eq', 'aria-label': 'Estimasi iklan: biaya, omzet, dan CAC' },
+    wrap.appendChild(h('section', { class: 'eq', 'aria-label': 'Estimasi iklan: biaya, omzet, dan Rasio biaya' },
       tileEl(pg, 'MBiaya', null, true), tileEl(pg, 'MOmzet', '÷', true), tileEl(pg, 'MCac', '=', true)));
     setTile(pg, 'MBiaya', 'Estimasi biaya iklan', rpShort(est.biaya), rpFull(est.biaya));
     setTile(pg, 'MOmzet', 'Estimasi omzet iklan', rpShort(est.omz), rpFull(est.omz));
-    setTile(pg, 'MCac', 'Estimasi CAC iklan', pct(est.cac), 'Estimasi biaya ÷ estimasi omzet');
+    setTile(pg, 'MCac', 'Estimasi Rasio biaya iklan', pct(est.cac), 'Estimasi biaya ÷ estimasi omzet');
     estAuxLine(r.dMBiaya, 'Aktual ' + estRange(F) + ':', rpShort(S.biaya));
     estAuxLine(r.dMOmzet, 'Aktual ' + estRange(F) + ':', rpShort(S.omz));
     estAuxLine(r.dMCac, 'Aktual ' + estRange(F) + ':', pct(S.cac));
@@ -370,7 +418,7 @@
     var idx = [];
     for (var i = 0; i < T; i++) if (S.b[i] !== 0 || S.o[i] !== 0) idx.push(i);
     idx.sort(function (a, b) { return S.b[b] - S.b[a] || a - b; });
-    var heads = ['Jenis iklan', 'Biaya aktual', 'Biaya estimasi', 'Omzet estimasi', 'CAC estimasi', 'Porsi biaya'];
+    var heads = ['Jenis iklan', 'Biaya aktual', 'Biaya estimasi', 'Omzet estimasi', 'Rasio biaya estimasi', 'Porsi biaya'];
     var dash = function () { return h('td', { text: '–', class: 'muted' }); };
     var rowsT = idx.map(function (i) {
       var cac = S.o[i] > 0 && S.b[i] !== 0 ? S.b[i] / S.o[i] : null;
@@ -390,10 +438,10 @@
     /* per toko */
     if (sel.length > 1) {
       var list = sel.map(function (s) {
-        var X = adSum(src, m, [s], -1);
+        var X = adSum(src, m, [s], -1, F.L);
         return { s: s, X: X, eb: X.biaya * k, eo: X.omz * k };
       }).sort(function (a, b) { return b.eb - a.eb; });
-      var headsS = ['Toko', 'Biaya estimasi', 'Porsi biaya', 'Omzet estimasi', 'Porsi omzet', 'CAC estimasi'];
+      var headsS = ['Toko', 'Biaya estimasi', 'Porsi biaya', 'Omzet estimasi', 'Porsi omzet', 'Rasio biaya estimasi'];
       var bodyS = h('tbody', null, list.map(function (x) {
         return h('tr', null, storeLabelTd(x.s), h('td', { text: money(x.eb) }), h('td', { text: est.biaya > 0 ? pct(x.eb / est.biaya) : '–' }),
           h('td', { text: money(x.eo) }), h('td', { text: est.omz > 0 ? pct(x.eo / est.omz) : '–' }), h('td', { text: pct(x.eo > 0 ? x.eb / x.eo : null) }));
@@ -410,7 +458,7 @@
   function estVarBlock(pg, src, sel, u) {
     var wrap = h('div', { class: 'stack' });
     if (!src) { wrap.appendChild(estMsg('Data varian belum bisa dimuat: ' + (Z.DATA.errors.varian || 'data kosong') + '. Estimasi varian belum bisa dihitung.')); return wrap; }
-    var m = src.months[0];
+    var m = src.months.find(x=>x.key===u.month);
     if (!m) { wrap.appendChild(estMsg('Belum ada data varian di spreadsheet, jadi estimasi varian belum bisa dihitung.')); return wrap; }
     var F = estFactor(m), V = src.variants;
     var has = sel.some(function (s) { return (m.stores[s.id] || []).length > 0; });
@@ -419,7 +467,7 @@
         : 'Belum ada data varian untuk ' + storeSummary(src, u.store) + ' di ' + m.label + '.'));
       return wrap;
     }
-    var k = F.k, S = vrSum(src, m, sel, 'all');
+    var k = F.k, S = vrSum(src, m, sel, 'all', F.L);
     var pm = estPrevFull('vr', m);
     var P = pm ? vrSum(src, pm, sel, 'all', pm.daysInMonth) : null;
     if (P && !P.days) P = null;
@@ -440,7 +488,7 @@
         growthEl(estO, prvOmz, monthName(pm || m) + ' penuh'),
         h('div', { class: 'card-foot' },
           h('span', null, 'Biaya ', h('b', { text: rpShort(estB) })),
-          h('span', null, 'CAC ', h('b', { text: pct(estO > 0 ? estB / estO : null) })),
+          h('span', null, 'Rasio biaya ', h('b', { text: pct(estO > 0 ? estB / estO : null) })),
           h('span', null, 'Pesanan ', h('b', { text: f0(Math.round(X.pes * k)) }))));
     };
     var estTotal = S.omz * k;
@@ -455,8 +503,8 @@
       cards));
 
     if (sel.length > 1) {
-      var list = sel.map(function (s) { return { s: s, X: vrSum(src, m, [s], 'all') }; }).sort(function (a, b) { return b.X.omz - a.X.omz; });
-      var heads = ['Toko'].concat(keys.map(function (x) { return 'Omzet ' + VAR_NAME[x]; }), ['Omzet total', 'Porsi total', 'Biaya estimasi', 'CAC estimasi']);
+      var list = sel.map(function (s) { return { s: s, X: vrSum(src, m, [s], 'all', F.L) }; }).sort(function (a, b) { return b.X.omz - a.X.omz; });
+      var heads = ['Toko'].concat(keys.map(function (x) { return 'Omzet ' + VAR_NAME[x]; }), ['Omzet total', 'Porsi total', 'Biaya estimasi', 'Rasio biaya estimasi']);
       var vcell = function (X, x) { return h('td', null, money(X.by[x].omz * k), h('small', { text: X.omz > 0 ? pct(X.by[x].omz / X.omz) : '–' })); };
       var body = h('tbody', null, list.map(function (y) {
         return h('tr', null, storeLabelTd(y.s), keys.map(function (x) { return vcell(y.X, x); }),
