@@ -187,3 +187,16 @@ test('product backfill resumes, deduplicates alerts and separates yearly rows',a
  assert.equal(out.rows.reduce((n,r)=>n+r.stars[3],0),1);
  assert.equal(out.rows.reduce((n,r)=>n+r.open,0),2);
 });
+
+test('365-day WIB coverage counts unique dates, zero sales, and only actual review days',async()=>{
+ const f=fixture(),day='2026-12-20';
+ f.store.set('shopee:archive:index',JSON.stringify({monthsByFn:{orders:['2026-12','2025-12']}}));
+ f.store.set('shopee:archive:orders:1:2025-12',JSON.stringify([{date:'2025-12-20'},{date:'2025-12-21'}]));
+ f.store.set('shopee:archive:orders:1:2026-12',JSON.stringify([{date:day,total_orders:0},{date:day},{date:'2026-12-21'}]));
+ const report=await f.context.archiveCoverage(f.env,'orders');
+ assert.equal(report.start,'2025-12-21');
+ assert.equal(report.items[0].count,2);
+ assert.equal(report.items[0].last,day);
+ f.store.set('shopee:ratings:v1:1:summary',JSON.stringify({rows:[{date:day,stars:[0,0,0,0,0]},{date:'2026-12-19',stars:[1,0,0,0,0]}]}));
+ assert.equal((await f.context.archiveCoverage(f.env,'reviews')).items[0].count,1);
+});

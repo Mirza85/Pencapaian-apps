@@ -58,6 +58,9 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
         assert(['brief','center'].includes(b.action));
         return r.fulfill({json:{ok:true,knowledge:'https://docs.google.com/spreadsheets/d/test',shops:[{id:'1',name:'Contoh'}],updated:{},report:{omzet:12345}}});
       }
+      if(url.pathname==='/api/shopee/coverage'){
+        return r.fulfill({json:{ok:true,start:'2026-01-01',end:'2026-12-31',items:[{id:'1',name:'Toko A',count:17,first:'2026-01-01',last:'2026-12-15'}]}});
+      }
       if(url.pathname==='/api/shopee/reviews'&&url.searchParams.has('alerts'))return r.fulfill({json:{ok:true,count:2}});
       if(url.pathname==='/api/shopee/reviews'&&role==='admin'){
         const date=new Date(Date.now()+7*3600000).toISOString().slice(0,10);
@@ -103,6 +106,9 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
     if(role==='admin') {
       await p.selectOption('[aria-label="Fungsi API Shopee"]','auto');
       await p.getByText('Sinkronisasi otomatis',{exact:true}).waitFor();
+      await p.locator('.sp-coverage progress').nth(5).waitFor();
+      assert.equal(await p.locator('.sp-coverage progress').count(),6);
+      assert.equal(await p.locator('.sp-coverage').getByText('17/365 hari').count(),6);
       assert.deepEqual(await p.locator('.spm-controls select:visible').evaluateAll(xs=>xs.map(x=>x.value)),['1','1','3','3']);
       await p.selectOption('[aria-label="Fungsi API Shopee"]','performance');
       await p.waitForSelector('.spm-kpi');

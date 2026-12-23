@@ -54,7 +54,7 @@
         r.shopSel = h('select', { class: 'sel', 'aria-label': 'Toko Shopee' }, h('option', { value: 'all', text: 'Semua Toko Shopee' }));
         r.shopSel.addEventListener('change', function (e) {
           state.shopId = e.target.value;
-          if (state.fn === 'performance') return report.filter(state.shopId);
+          if (state.fn === 'performance') { refreshCoverage(); return report.filter(state.shopId); }
           loadShopee(false);
         });
         r.monthSel = h('select', { class: 'sel', 'aria-label': 'Filter Bulan Shopee' },
@@ -112,11 +112,18 @@
     r.chPanel = h('section', { class: 'panel' }, h('div', { class: 'p-head' }, h('div', null, r.chHead, r.chSub), r.chLeg), r.chHost);
     r.tbHead = h('h2'); r.tbSub = h('p', { class: 'p-sub' }); r.tbHost = h('div', { class: 'tscroll' });
     r.tbPanel = h('section', { class: 'panel' }, h('div', { class: 'p-head' }, h('div', null, r.tbHead, r.tbSub)), r.tbHost);
+    r.coverage = h('div',{hidden:true});
+    function refreshCoverage(){
+      const hy=window.ZymunoHybrid;
+      r.coverage.hidden=state.demo||hy.isReviewerRole()||state.fn==='connect';
+      clear(r.coverage);
+      if(!r.coverage.hidden)r.coverage.append(Z.coveragePanel(hy,state.fn,state.fn==='auto'?'all':state.shopId));
+    }
     r.performance = h('section', { class:'spm', hidden:true });
     var report = Z.shopeePerformance(r.performance);
     var reviewPeriod = {};
     r.cfgWrap = h('div', { class: 'stack', hidden: true });
-    r.content.appendChild(h('div', { class: 'stack' }, r.msgBox, r.performance, r.mediaPanel, r.eqBox, r.minis, r.bkPanel, r.chPanel, r.tbPanel, r.cfgWrap));
+    r.content.appendChild(h('div', { class: 'stack' }, r.msgBox, r.coverage, r.performance, r.mediaPanel, r.eqBox, r.minis, r.bkPanel, r.chPanel, r.tbPanel, r.cfgWrap));
 
     function setBanner(text, isErr) {
       state.msg = text || '';
@@ -321,6 +328,7 @@
             var warns = (syncInfo.warnings || []).slice();
             setStatus(pg, warns.length > 0, 'Sync Pesanan selesai (' + f0(syncInfo.totalOrdersProcessed || 0) + ' pesanan valid, ' + syncInfo.syncedDays + ' hari ditarik' + skipTxt + ')' + shMsg);
             setBanner(warns.join(' ') || '', false);
+            refreshCoverage();
             renderDataView(combined);
           });
         }).catch(function (err) {
@@ -355,6 +363,7 @@
           var warns = (res.warnings || []).slice();
           setStatus(pg, warns.length > 0, 'Sync selesai (' + f0(res.syncedCount || 0) + ' record ' + state.syncDays + ' hari)' + shMsg);
           setBanner(warns.join(' ') || '', false);
+          refreshCoverage();
           renderDataView(res);
         }).catch(function (err) {
           state.syncing = false;
@@ -387,6 +396,7 @@
             }
             setStatus(pg, allWarns.length > 0, 'Sync ' + shopsToSync.length + ' toko selesai (' + f0(totalSynced) + ' record ' + state.syncDays + ' hari)' + shMsg);
             setBanner(allWarns.join(' ') || '', false);
+            refreshCoverage();
             renderDataView(combined);
           });
         }
@@ -539,6 +549,7 @@
       r.demoBtn.hidden = isRev;
       r.demoBtn.textContent = state.demo ? 'Kembali ke Live API' : 'Preview Demo';
 
+      refreshCoverage();
       if (reqFn === 'auto') {
         pg.redraws = [];
         report.clear();
@@ -671,7 +682,7 @@
     };
     window.addEventListener('zymuno:unauthorized', function () {
       state.seq++; state.loading = false; state.lastData = null; state.cfg = null;
-      report.clear();
+      report.clear();clear(r.coverage);
     });
     pg.setNoticeFromRedirect = function (txt, isErr) {
       state.msg = txt; state.msgErr = !!isErr; state.fn = 'connect';

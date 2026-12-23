@@ -10,6 +10,47 @@
         h('thead',{},h('tr',{},headers.map(text=>h('th',{text})))),
         h('tbody',{},rows.map(row=>h('tr',{},row.map(text=>h('td',{text}))))))):note('Belum ada pekerjaan tercatat.'));
   }
+  const sources={...labels,livestream:'Live Streaming',video:'Shopee Video'};
+  Z.coveragePanel=(hy,fn,shop='all')=>{
+    const overview=fn==='auto'||fn==='performance';
+    const root=h('details',{class:'panel spm-card sp-coverage'});
+    root.open=fn!=='performance';
+    const head=h('summary',{text:'Progres arsip · 365 hari'});
+    const body=h('div',{class:'spm-body'});
+    root.append(head,body);
+    let loaded=false;
+    async function load(){
+      if(loaded||!root.open)return;
+      loaded=true;
+      const keys=overview?Object.keys(sources):[fn];
+      const parts=keys.map(k=>h('div',{class:'sp-coverage-shops'},note('Membaca '+sources[k]+'…')));
+      const period=note('');
+      body.replaceChildren(period,...parts,note('Tanggal unik di KV, termasuk hari ini (WIB). Hari tanpa retur atau ulasan bisa kosong meski sinkronisasi berhasil. Live dan Video hanya mengikuti unggahan yang tersimpan.'));
+      await Promise.all(keys.map(async(k,i)=>{
+        const box=parts[i];
+        try{
+          const data=await hy.shopeeCoverage(k);
+          period.textContent=data.start+' sampai '+data.end+' · Tidak mengikuti filter bulan';
+          const rows=data.items.filter(r=>shop==='all'||r.id===shop);
+          box.replaceChildren();
+          if(overview)box.append(h('b',{class:'sp-coverage-title',text:sources[k]}));
+          if(!rows.length)box.append(note(sources[k]+' · Belum ada toko'));
+          for(const r of rows){
+            const title=sources[k]+' · '+r.name;
+            const text=r.count+'/365 hari';
+            box.append(h('div',{class:'review-progress'},h('b',{text:r.name}),h('span',{text}),
+              h('progress',{value:r.count,max:365,'aria-label':title+' · '+text}),
+              note(r.count?'Pertama '+r.first+' · Terakhir '+r.last:'Belum ada catatan harian')));
+          }
+        }catch{
+          box.replaceChildren(note(sources[k]+' · Arsip tidak terbaca. Klik Muat ulang untuk mencoba lagi.'));
+        }
+      }));
+    }
+    root.ontoggle=load;
+    load();
+    return root;
+  };
   Z.renderShopeeClock=async (root,hy,current,status)=>{
     async function refresh(payload) {
       if (!current()) return;

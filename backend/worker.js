@@ -1021,6 +1021,12 @@ async function handleApi(request, url, env) {
     return jsonRes({ ok: false, error: 'Silakan login terlebih dahulu.' }, 401);
   }
 
+  if(path==='/api/shopee/coverage'&&request.method==='GET'){
+    if(session.role==='reviewer')return jsonRes({ok:false,error:'Akses terbatas.'},403);
+    const fn=url.searchParams.get('fn');
+    if(!['orders','ads','returns','reviews','livestream','video'].includes(fn))return jsonRes({ok:false,error:'Sumber tidak valid.'},400);
+    return jsonRes(await archiveCoverage(env,fn));
+  }
   if(path==='/api/shopee/reviews'&&request.method==='GET'){
     if(session.role==='reviewer')return jsonRes({ok:false,error:'Akses terbatas.'},403);
     if(url.searchParams.get('alerts')==='1'){
@@ -1654,6 +1660,47 @@ async function saveSkuCatalog(env, records) {
   return [];
 }
 
+// Archive coverage is distinct from scheduler success. Only count dates with evidence.
+function archiveDates(fn,rows){
+  const days=new Set();
+  for(const r of rows){
+    if(fn==='returns'&&isExcludedReturnRow(r))continue;
+    if(fn==='reviews'&&!r.stars?.some(n=>n>0))continue;
+    const day=String(r.date||'').slice(0,10);
+    if(/^\d{4}-\d\d-\d\d$/.test(day)&&Number.isFinite(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day)days.add(day);
+  }
+  return [...days];
+}
+
+async function archiveCoverage(env,fn,now=Date.now()){
+  const end=wibDateFromSec(now/1000),start=wibDateFromSec(now/1000-364*86400);
+  const shops=(await kvGetJson(env,KV_KEYS.SHOPS,[])).filter(s=>s.env==='live');
+  const index=await getArchiveIndex(env);
+  const names=new Map(shops.map(s=>[String(s.shop_id),s.shop_name||String(s.shop_id)]));
+  if(['video','livestream'].includes(fn)){
+    for(const id of index.shopIdsByFn?.[fn]||[])if(!names.has(String(id)))names.set(String(id),'Unggahan '+id);
+  }
+  const months=(index.monthsByFn?.[fn]||[]).filter(m=>m>=start.slice(0,7)&&m<=end.slice(0,7));
+  const items=[];
+  for(const [id,name] of names){
+    const dates=new Set();
+    const add=ds=>ds.forEach(d=>{if(d>=start&&d<=end)dates.add(d);});
+    if(fn==='reviews'){
+      const summary=await kvGetJson(env,reviewKey(id)+':summary',null);
+      add(archiveDates(fn,summary?.rows||[]));
+    }else{
+      for(const ym of months){
+        const key=archiveBucketKey(fn,id,ym);
+        // Legacy buckets predate the lightweight date index.
+        add(index.coverage?.[key]??archiveDates(fn,await kvGetJson(env,key,[])));
+      }
+    }
+    const sorted=[...dates].sort();
+    items.push({id,name,count:dates.size,first:sorted[0]||null,last:sorted.at(-1)||null});
+  }
+  return {ok:true,fn,start,end,items};
+}
+
 async function getArchiveIndex(env) {
   return kvGetJson(env, KV_KEYS.ARCHIVE_INDEX, {
     monthsByFn: {},
@@ -1709,6 +1756,7 @@ async function upsertArchiveBatch(env, fn, records, campaignSummaries = []) {
       String(b.date || '').localeCompare(String(a.date || ''))
     );
     await kvPutJson(env, key, merged);
+    (index.coverage ||= {})[key]=archiveDates(fn,merged);
 
     const existingFnMonths = new Set(index.monthsByFn[fn] || []);
     existingFnMonths.add(ym);

@@ -42,3 +42,13 @@
 .review-alerts summary {cursor:pointer;color:var(--ink)}
 .review-alerts summary::marker {color:#e33449}
 .review-alerts[open] summary {margin-bottom:10px}
+
+.sp-coverage summary {cursor:pointer;font-size:14px;font-weight:650}
+.sp-coverage[open] summary {margin-bottom:12px}
+.sp-coverage .review-progress {align-items:center;overflow-wrap:anywhere}
+.sp-coverage .review-progress span {font-weight:650;font-variant-numeric:tabular-nums}
+.sp-coverage progress {height:10px}
+
+.sp-coverage-shops {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:10px 18px;border-top:1px solid var(--line);padding-top:10px}
+.sp-coverage-title {grid-column:1/-1;font-size:14px}
+.sp-coverage-shops .p-sub {font-size:11px;margin:0}
