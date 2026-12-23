@@ -1,0 +1,143 @@
+[
+  {
+    "version": "3.0.0",
+    "date": "2026-12-23",
+    "title": "Rencanakan sisa bulan",
+    "notify": true,
+    "items": [
+      [
+        "Fitur baru",
+        "Estimasi akhir bulan",
+        "Bandingkan omzet aktual, prediksi sisa hari, dan kebutuhan harian untuk mencapai target. Uji tiga skenario dan cek akurasi prediksi.",
+        "estimasi"
+      ],
+      [
+        "Penting",
+        "Hari kosong dipisahkan",
+        "Estimasi memakai tanggal yang tersedia di semua kanal terpilih sampai kemarin WIB. Hari yang belum lengkap diproyeksikan terpisah agar tidak dianggap omzet nol."
+      ],
+      [
+        "AI",
+        "Evaluasi bersama Gemini",
+        "Dari Estimasi, pilih Analisis di AI Center untuk menyiapkan pertanyaan berisi proyeksi, target, dan selisih per kanal."
+      ],
+      [
+        "Peningkatan",
+        "Upload harian dari Kontribusi",
+        "Unggah Tinjauan Produk harian atau bulanan. Upload ulang memperbarui toko dan tanggal yang sama.",
+        "kontribusi"
+      ],
+      [
+        "Peningkatan",
+        "Pantau ulasan dan cakupan data",
+        "Badge menandai ulasan bintang 1–2 atau yang belum dibalas. Cek jumlah hari yang tersedia dari 365 hari terakhir per toko.",
+        "shopee-api"
+      ],
+      [
+        "Sistem",
+        "Catatan pembaruan",
+        "Buka Apa yang baru? di atas Tema untuk melihat riwayat. Klik Mengerti agar versi ini tidak muncul lagi di perangkat lain."
+      ]
+    ]
+  },
+  {
+    "date": "2026-12-22",
+    "title": "Penilaian toko dan panduan AI",
+    "notify": false,
+    "items": [
+      [
+        "Fitur baru",
+        "Penilaian Shopee",
+        "Lihat distribusi bintang dan bandingkan ulasan masuk dengan closing pada tanggal yang sama. Ulasan bisa berasal dari pesanan lama.",
+        "shopee-api"
+      ],
+      [
+        "AI",
+        "Impor skill Gemini",
+        "Panduan AI Center mencakup unduhan ZIP, tautan pengetahuan, serta cara menyalin pertanyaan dan data JSON."
+      ]
+    ]
+  },
+  {
+    "date": "2026-12-21",
+    "title": "Marketing Intelligence",
+    "notify": false,
+    "items": [
+      [
+        "Fitur baru",
+        "Analisis lintas kanal",
+        "Bandingkan perubahan trafik, belanja iklan, dan omzet. Uji jeda waktu serta skenario alokasi anggaran.",
+        "intelligence"
+      ],
+      [
+        "Fitur baru",
+        "Aktivitas Marketing",
+        "Catat perubahan promo atau anggaran untuk memberi konteks saat mengevaluasi performa.",
+        "aktivitas"
+      ]
+    ]
+  },
+  {
+    "date": "2026-12-19",
+    "title": "Navigasi dan tema produk",
+    "notify": false,
+    "items": [
+      [
+        "Peningkatan",
+        "Tampilan sesuai preferensi",
+        "Pilih Essential, For Men, For Femme, atau Otomatis. Kelompok menu bisa dilipat dan pilihannya diingat."
+      ],
+      [
+        "Sistem",
+        "Arsip pesanan",
+        "Lihat progres pengambilan pesanan gudang sendiri dan FBS secara bertahap.",
+        "shopee-api"
+      ]
+    ]
+  },
+  {
+    "date": "2026-12-18",
+    "title": "Retur dan data produk",
+    "notify": false,
+    "items": [
+      [
+        "Perbaikan",
+        "Pencarian retur",
+        "Perbaikan pengambilan data retur Shopee dan penyesuaian tanggal WIB.",
+        "shopee-api"
+      ],
+      [
+        "Peningkatan",
+        "Database SKU",
+        "Data SKU yang pernah dibuka disimpan di browser untuk mempercepat akses.",
+        "database-sku"
+      ]
+    ]
+  },
+  {
+    "date": "2026-12-17",
+    "title": "Kontribusi lintas kanal",
+    "notify": false,
+    "items": [
+      [
+        "Fitur baru",
+        "Biaya, omzet, dan trafik",
+        "Bandingkan grafik kontribusi dengan trafik berdasarkan toko, kanal, atau varian.",
+        "kontribusi"
+      ]
+    ]
+  },
+  {
+    "date": "2026-12-16",
+    "title": "Akses dashboard dan integrasi toko",
+    "notify": false,
+    "items": [
+      [
+        "Sistem",
+        "Login dan API Shopee",
+        "Akses dashboard melalui akun tim dan buka integrasi Shopee dari sidebar.",
+        "shopee-api"
+      ]
+    ]
+  }
+]

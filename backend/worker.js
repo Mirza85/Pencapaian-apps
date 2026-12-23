@@ -1061,6 +1061,24 @@ async function handleApi(request, url, env) {
     return jsonRes({ ok: false, error: 'Silakan login terlebih dahulu.' }, 401);
   }
 
+  if(path==='/api/changelog'){
+    if(!session.uid) return jsonRes({ok:false,error:'Silakan masuk kembali.'},401);
+    if(!env.ZYMUNO_KV) return jsonRes({ok:false,error:'Status baca belum tersedia.'},503);
+    const key='changelog:read:'+session.uid;
+    const previous=await kvGetJson(env,key,null);
+    if(request.method==='GET') return jsonRes({ok:true,read:previous});
+    if(request.method!=='POST') return jsonRes({ok:false},405);
+    const body=await request.json().catch(()=>null);
+    const version=body?.version;
+    if(typeof version!=='string'||!/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version))
+      return jsonRes({ok:false,error:'Versi tidak valid.'},400);
+    // A stale tab must not move the read marker backwards.
+    const rank=v=>v.split('.').reduce((a,n)=>a*100000+Number(n),0);
+    if(previous && rank(previous)>=rank(version)) return jsonRes({ok:true,read:previous});
+    await kvPutJson(env,key,version);
+    return jsonRes({ok:true,read:version});
+  }
+
   if(path==='/api/forecast') return forecastApi(request,url,env,session);
   if(path==='/api/shopee/coverage'&&request.method==='GET'){
     if(session.role==='reviewer')return jsonRes({ok:false,error:'Akses terbatas.'},403);

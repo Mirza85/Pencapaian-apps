@@ -486,7 +486,8 @@
       });
     }
 
-    function applySessionUI(sess) {
+    function applySessionUI(sess, pending) {
+      if (!pending) Z.releases?.session(sess);
       var u = sess && sess.user;
       if (!u) {
         Z.workspace.close();
@@ -521,7 +522,7 @@
 
     var existing = hy.getSession();
     if (existing) {
-      applySessionUI(existing);
+      applySessionUI(existing, true);
       init();
       hy.verifySession().then(function (v) {
         if (!v) { applySessionUI(null); }

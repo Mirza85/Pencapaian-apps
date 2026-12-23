@@ -1,5 +1,9 @@
 # AI HANDOVER LOG — ZYMUNO MARKETING INTELLIGENCE
 
+## 2026-12-23 · Zymuno Dashboard v3.0.0
+
+Release notes live in `frontend/changelog.json`. For subsequent releases, follow the shared release checklist in `AGENTS.md`. The sidebar, dialog and account-specific KV read marker use this feed. Older dated groups summarize Git history and do not claim historical version numbers.
+
 > Shared state tracker between **OpenAI Codex** and **Google Antigravity**. Always `git fetch` / `git pull` before editing, and update this file at the end of each completed milestone.
 
 ## 1. Current Repository Baseline

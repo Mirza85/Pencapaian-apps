@@ -98,7 +98,7 @@
     close();
     $('#z-section').textContent = item.label;
     $('#z-page').textContent = item.p.name;
-    document.title = item.p.name + ' · Pencapaian Zymuno';
+    document.title = item.p.name + ' · Zymuno Dashboard';
     if (item.button.closest('[inert]')) item.section.reveal();
     item.button.scrollIntoView({block:'nearest'});
   }
