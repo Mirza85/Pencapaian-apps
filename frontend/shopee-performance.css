@@ -31,3 +31,14 @@
   .spm-kpi small {font-size:11px}
   [data-page="shopee-api"] .filters {position:static}
 }
+
+#nav .review-badge {display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;padding:0 5px;margin-left:auto;border-radius:999px;background:#ce1635;color:#fff;font-size:11px;line-height:1;font-weight:700;box-sizing:border-box}
+.review-progress {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 12px;font-size:13px}
+.review-progress :is(progress,p) {grid-column:1/-1;width:100%;accent-color:var(--focus)}
+@media(max-width:620px){.review-progress {grid-template-columns:minmax(0,1fr)}}
+
+.z-small #nav button[data-p="shopee-api"] {position:relative}
+.z-small #nav .review-badge {position:absolute;right:0;top:0;font-size:10px;height:16px;min-width:16px}
+.review-alerts summary {cursor:pointer;color:var(--ink)}
+.review-alerts summary::marker {color:#e33449}
+.review-alerts[open] summary {margin-bottom:10px}

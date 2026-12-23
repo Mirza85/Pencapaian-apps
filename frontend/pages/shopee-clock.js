@@ -35,6 +35,11 @@
         const run=h('button',{type:'button',class:'btn',text:'Antrekan sekarang',disabled:!ready||!s.enabled,
           onclick:()=>refresh({run:true})});
         controls.append(save,run);
+        const history=h('div',{class:'spm-controls'});
+        for(const days of [90,365]){
+          history.append(h('button',{class:'btn',type:'button',text:'Backfill '+days+' hari',disabled:!ready||!s.enabled,
+            onclick:()=>{if(confirm('Telusuri ulang ulasan '+days+' hari untuk semua toko live? Proses berjalan bertahap dan memakai kuota API Shopee.'))refresh({reviewDays:days});}}));
+        }
         const message=!s.enabled?'Jadwal dijeda':!ready?'Periksa mode live, koneksi toko dan konfigurasi Sheets':
           s.busyUntil>now?'Sinkronisasi sedang berjalan':s.manualUntil>now?'Menunggu sinkronisasi manual selesai':
           !s.heartbeat?'Menunggu pemicu pertama':now-s.heartbeat>15*60000?'Pemicu belum terdeteksi dalam 15 menit':'Jadwal aktif';
@@ -44,6 +49,8 @@
         clear(root).append(h('section',{class:'panel spm-card'},
           h('h2',{text:'Sinkronisasi otomatis'}),
           h('label',{},enabled,' Aktifkan untuk seluruh toko live'),controls,
+          h('b',{text:'Histori penilaian · '+(s.reviewDays||90)+' hari'}),history,
+          note('Penelusuran mengikuti produk yang ditemukan di arsip. Ulasan setahun bergantung pada riwayat yang disediakan Shopee. Pencocokan pesanan unik tetap 90 hari.'),
           note('Antrean berjalan bergiliran per toko. Rekonsiliasi dimulai pukul 01.00 WIB untuk pesanan dan iklan kemarin serta retur 48 jam terakhir.'),
           note('Stok, SKU, Live dan Video tidak dijadwalkan. Menjeda jadwal tidak membatalkan pekerjaan yang sedang berlangsung.'),
           note('Aktivitas otomatis '+(stats.date||'')+' · '+(stats.requests||0)+' permintaan Shopee · '+(stats.rows||0)+' baris berubah · '+(stats.retries||0)+' percobaan ulang dijadwalkan.')),

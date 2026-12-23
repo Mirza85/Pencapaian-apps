@@ -654,6 +654,11 @@
     function itemsLen(res) { return res && Array.isArray(res.items) ? res.items.length : 0; }
 
     pg.draw = function () { pg.redraws.forEach(function (fn) { fn(); }); };
+    pg.focusReviews=function(){
+      if(state.syncing)return;
+      reviewPeriod.showAlerts=true;
+      state.fn='reviews';state.shopId='all';state.demo=false;state.lastData=null;
+    };
     pg.render = function () {
       if (['auto','reviews'].includes(state.fn)) { if (!state.loading) loadShopee(false); return; }
       if (state.fn === 'performance') {

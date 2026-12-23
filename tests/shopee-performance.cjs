@@ -58,10 +58,11 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
         assert(['brief','center'].includes(b.action));
         return r.fulfill({json:{ok:true,knowledge:'https://docs.google.com/spreadsheets/d/test',shops:[{id:'1',name:'Contoh'}],updated:{},report:{omzet:12345}}});
       }
+      if(url.pathname==='/api/shopee/reviews'&&url.searchParams.has('alerts'))return r.fulfill({json:{ok:true,count:2}});
       if(url.pathname==='/api/shopee/reviews'&&role==='admin'){
         const date=new Date(Date.now()+7*3600000).toISOString().slice(0,10);
-        return r.fulfill({json:{ok:true,shops:[{shop_id:'1',shop_name:'Contoh',sheet:false,at:Date.now()/1000,rows:[
-          {date,stars:[2,1,0,1,6],issues:{Kemasan:1},unanswered:2,apiClosing:40,closing:20,rated:8,completed:16,ratedDone:8,bands:[2,1,0,1,4]}
+        return r.fulfill({json:{ok:true,shops:[{shop_id:'1',shop_name:'Contoh',alerts:2,progress:{days:90,total:3,done:2,remaining:1,blocked:0},sheet:false,at:Date.now()/1000,rows:[
+          {date,stars:[2,1,0,1,6],issues:{Kemasan:1},unanswered:2,alerts:2,open:2,apiClosing:40,closing:20,rated:8,completed:16,ratedDone:8,bands:[2,1,0,1,4]}
         ]}]}});
       }
       if(url.pathname==='/api/shopee/auto-sync')return r.fulfill({json:{ok:true,enabled:true,live:true,shops:3,sheets:true,heartbeat:Date.now(),intervals:{orders:1,ads:1,returns:3},jobs:[],history:[]}});
@@ -156,7 +157,12 @@ for (const role of ['reviewer','admin','member']) test('local Shopee dashboard Â
       assert.match(await dialog.locator('textarea[readonly]').inputValue(),/Evaluasi omzet[\s\S]*12345/);
       await dialog.getByRole('button',{name:'Tutup',exact:true}).click();
     }
-    await p.selectOption('[aria-label="Fungsi API Shopee"]','reviews');
+    if(role==='admin'){
+      await p.locator('#nav .review-badge').waitFor({state:'attached'});
+      await p.locator('#nav .review-badge').evaluate(el=>el.click());
+      await p.getByText('Perlu perhatian Â· 2 ulasan').waitFor();
+      await p.getByText('1/90 hari dengan ulasan').waitFor();
+    }else await p.selectOption('[aria-label="Fungsi API Shopee"]','reviews');
     if(role==='reviewer'){
       await p.getByText('Distribusi bintang').waitFor();
       await p.selectOption('[aria-label="Dasar tanggal"]','review');

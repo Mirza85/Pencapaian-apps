@@ -144,6 +144,7 @@
       buildNav();
       navBuilt = true;
     }
+    Z.initReviewBadge?.();
     var params = new URLSearchParams(location.search || (location.hash.indexOf('?') >= 0 ? '?' + location.hash.split('?')[1] : ''));
     var spConnected = params.get('shopee_connected');
     var spShop = params.get('shop_id');

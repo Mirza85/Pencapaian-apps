@@ -1283,6 +1283,7 @@
     refreshShopeeShop: refreshShopeeShop,
     saveShopeeUserId: saveShopeeUserId,
     gemini: payload => apiJson('/api/shopee/gemini',{method:'POST',body:JSON.stringify(payload)}),
+    reviewAlerts: () => apiJson('/api/shopee/reviews?alerts=1',{method:'GET'}),
     shopeeReviews: () => apiJson('/api/shopee/reviews',{method:'GET'}),
     autoShopee: (payload) => apiJson('/api/shopee/auto-sync', payload
       ? {method:'POST',body:JSON.stringify(payload)} : {method:'GET'}),

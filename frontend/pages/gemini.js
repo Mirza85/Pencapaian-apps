@@ -513,7 +513,7 @@ ATURAN ANALISIS & FORMAT JAWABAN:
           entry:'KPI manajemen sesuai basis '+Z.state.basis+'. Marketplace selalu mencakup semua varian.',
           traffic:'Pengunjung, halaman dilihat, klik pencarian, keranjang dan pembeli per toko.',
           reviews:'Bintang produk dan partisipasi per tanggal closing. Tanpa teks ulasan atau identitas pembeli.',
-          api:'Pesanan, iklan, kampanye dan retur dari KV Shopee.'}[v]+(shopBox.hidden||v==='reviews'?' Maksimal 90 hari.':' Maksimal 31 hari.');
+          api:'Pesanan, iklan, kampanye dan retur dari KV Shopee.'}[v]+(v==='reviews'?' Hingga 365 hari jika histori tersedia.':shopBox.hidden?' Maksimal 90 hari.':' Maksimal 31 hari.');
       }
       mode.onchange=include.onchange=layout;
       layout();
@@ -542,7 +542,7 @@ ATURAN ANALISIS & FORMAT JAWABAN:
         try{
           let local;
           if(mode.value==='reviews'){
-            if(Date.parse(to.value)-Date.parse(from.value)>89*86400000)throw Error('Penilaian maksimal 90 hari.');
+            if(Date.parse(to.value)-Date.parse(from.value)>364*86400000)throw Error('Penilaian maksimal 365 hari.');
             const archive=await hy.shopeeReviews();
             prompt.push(JSON.stringify(Z.reviewBrief(archive.shops,store.value,from.value,to.value,reviewGoal)));
           }else if(mode.value!=='api'){
